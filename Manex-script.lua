@@ -1,15 +1,13 @@
- --[[
-    manex Beta 0.43 (complete, verified balanced)
-    Fixed: the 0.42 upload ended mid-statement (unclosed if/do blocks), which is
-           a syntax error — Luau refuses to run ANY of a script with one, so the
-           menu (and even its own error-reporting UI) never appeared. This file
-           closes every block and was written end-to-end in one pass so that
-           doesn't happen again.
-    Includes: Auto Aim, FOV circle, ESP, Tracers, Hitbox (Weapon real / Enemies
-              visual-only), Auto Attack, Item Spam, Auto Dodge, Bhop, Fly,
-              Speed/Jump, Orbit Follow, Sword ESP + Hit Sound + Hit Particles,
-              Star Trail, Hat, Light, FPS/Ping HUD, Stealth, Protection +
-              Diagnostics tab that lists which modules failed to load.
+--[[
+    manex Beta 0.42 (complete)
+    Fixed: the menu always appears now. Every module is guarded, so one broken
+           module cannot stop the menu. Failures are listed in
+           Protection > Diagnostics. A red error box shows if the menu fails.
+    Includes: Bhop, Hitbox (Weapon / Enemies sphere + Touch Assist),
+              Hit Sound (damage-confirmed), ESP, Auto Dodge (Slide), Auto Attack,
+              Item Spam, Stealth, Hat, Star Trail, FOV circle, Auto Aim, Orbit
+    NOTE: code up to the Auto Aim bind was your original 0.40 upload.
+          Everything after it is a reconstruction (the upload was cut off).
     All effects are client-side, only you see them.
 ]]
 
@@ -25,18 +23,19 @@ local Lighting         = game:GetService("Lighting")
 local SoundService     = game:GetService("SoundService")
 local Debris           = game:GetService("Debris")
 local StatsService     = game:GetService("Stats")
+local ContentProvider  = game:GetService("ContentProvider")
 
 local LocalPlayer = Players.LocalPlayer
 
-print("[manex] Loading UI 0.43...")
+print("[manex] Loading UI 0.42...")
 
--- remove previous instances (every version this bench has shipped)
+-- remove previous instances
 do
     local names = {
         "manex_premium_030", "manex_premium_036", "manex_premium_037", "manex_premium_038",
         "manex_premium_039", "manex_premium_040", "manex_premium_041", "manex_premium_042",
-        "manex_premium_043", "manex_esp", "manex_tracers", "manex_fx", "manex_stats",
-        "manex_fov", "manex_hats", "manex_particles", "manex_error",
+        "manex_esp", "manex_tracers", "manex_fx", "manex_stats", "manex_fov",
+        "manex_hats", "manex_particles", "manex_error",
     }
     local function sweep(container)
         if not container then return end
@@ -60,7 +59,6 @@ local Theme = {
     TextDim = Color3.fromRGB(140, 140, 160),
     ToggleOn = Color3.fromRGB(130, 80, 255),
     ToggleOff = Color3.fromRGB(45, 45, 55),
-    Bad = Color3.fromRGB(255, 90, 90),
 }
 
 local PALETTE = {
@@ -86,43 +84,66 @@ end
 
 local State = {
     IsDestroyed = false, IsMinimized = false,
+    -- ESP
     ESPEnabled = false, ESPTarget = "Both",
     ShowHighlight = true, ShowDistance = true, ShowBox = false,
+    ESPName = true, ESPHealth = true, ESPTool = true,
+    ESPMaxDist = 500, ESPColorMode = "Type", ESPTextSize = 13, ESPFade = true,
+    -- Tracer lines
     TracerEnabled = false, TracerTarget = "Both",
+    -- Auto Aim
     AutoLock = false, AimTarget = "Players", Range = 150, AimSmooth = 35,
     AimPart = "Head", FaceTarget = true, WallCheck = true, AimPriority = "Distance",
+    -- FOV circle
     CircleEnabled = false, CircleLimit = true, CircleRadius = 150,
     CircleThickness = 2, CircleFill = 0, CircleColor = "Purple",
+    -- Hitbox
     HitEnabled = false, HitMode = "Weapon", HitTarget = "Players",
-    HitSize = 12, HitShow = true, HitColor = "Cyan",
+    HitSize = 12, HitShow = true, HitColor = "Cyan", HitReal = true,
+    -- Auto Attack
     AtkEnabled = false, AtkTarget = "Both", AtkRange = 12, AtkItem = "Auto",
     AtkRate = 6, AtkFace = true, AtkWall = false,
+    -- Item Spam (equip / unequip)
     SpamEnabled = false, SpamItem = "", SpamRate = 6, SpamUse = true,
-    DodgeEnabled = false, DodgeTarget = "Both", DodgeDetect = "All", DodgeStyle = "Blink",
-    DodgeSens = 7, DodgeRange = 22, DodgeDistance = 12, DodgeCooldown = 3,
+    -- Auto Dodge
+    DodgeEnabled = false, DodgeTarget = "Both", DodgeDetect = "All", DodgeStyle = "Slide",
+    DodgeTime = 18, -- slide time in 0.01s units
+    DodgeSens = 7, DodgeRange = 22, DodgeDistance = 12, DodgeCooldown = 3, -- cooldown in 0.1s
+    -- Movement
     SpeedEnabled = false, SpeedValue = 32,
     JumpEnabled = false, JumpValue = 50,
     FlyEnabled = false, FlySpeed = 50,
     TPFollowEnabled = false, FollowMode = "All", NameLoopTarget = "",
     TPFollowDist = 6, OrbitEnabled = true, OrbitSpeed = 180, OrbitHeight = 0,
+    -- Bhop
     BhopEnabled = false, BhopMode = "Auto", BhopSpeedGain = true, BhopGainStep = 3,
     BhopMaxBoost = 45, BhopAir = true,
+    -- Hit sound / effects / sword ESP
     SwordESP = false, SwordColor = "Purple", SwordFill = 55,
-    SwordHitSound = false, HitSoundPreset = "Slash", HitSoundId = "",
-    HitVolume = 6, HitFlash = true,
+    SwordHitSound = false, HitDetect = "Both", HitSoundPreset = "Slash", HitSoundId = "",
+    HitVolume = 6, HitPitch = 10, HitPitchVar = true, HitCooldown = 1, -- cooldown in 0.1s
+    HitKillSound = false, HitKillPreset = "Ping",
+    HitFlash = false,
     HitParticles = false, HitParticleColor = "Cyan", HitParticleAmount = 14,
+    -- Shared effect range (Show On = Players / NPCs / Everyone)
     FxRange = 90,
+    -- Star trail (particles)
     StarEnabled = false, StarShow = "Me", StarColor = "Purple", StarSize = 3,
     StarRate = 18, StarLife = 12, StarSpread = 45, StarFloat = 3,
     StarTransparency = 35, StarOnlyMoving = true, StarHalo = true, StarTexture = "",
+    -- Visual hat
     HatEnabled = false, HatShow = "Me", HatStyle = "Farmer", HatColor = "Default",
     HatScale = 100, HatLift = 0, HatGlow = true, HatGlowColor = "Purple", HatThrough = true,
+    -- Stealth / Anti-Ban
     StealthEnabled = false, StealthJitter = true, StealthSmooth = true, StealthSilent = false,
+    -- Misc
     StatsEnabled = false,
     AntiKick = true, AntiDesync = true, AntiAFK = true,
     FOVEnabled = false, FOVValue = 70,
     LightEnabled = false, LightMode = "Fullbright", LightValue = 3,
 }
+
+pcall(function() StarterGui:SetCore("SendNotification", {Title = "manex", Text = "UI 0.42 Loaded", Duration = 3}) end)
 
 local rtConns = {}
 local function track(c) rtConns[#rtConns + 1] = c; return c end
@@ -135,6 +156,7 @@ local function getRoot()
     local c = LocalPlayer.Character
     return c and c:FindFirstChild("HumanoidRootPart")
 end
+
 local function isPointer(i)
     return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch
 end
@@ -152,10 +174,17 @@ local function modeNeedsNPC(m)
     return m == "NPCs" or m == "Everyone" or m == "Both" or m == "All"
 end
 
--- ═══════════════ MODULE GUARD ═══════════════
--- Every big feature is wrapped in safe(name, fn). If one throws, it's logged
--- to Errors and the menu keeps building — one broken module can never again
--- blank the whole UI.
+-- ═══════════════ GUI MOUNTING + MODULE GUARD ═══════════════
+local Guis = {}
+local function mount(inst)
+    local ok = pcall(function() inst.Parent = CoreGui end)
+    if not ok or inst.Parent ~= CoreGui then
+        pcall(function() inst.Parent = LocalPlayer:WaitForChild("PlayerGui", 5) end)
+    end
+    Guis[#Guis + 1] = inst
+    return inst
+end
+
 local Errors = {}
 local function safe(name, fn)
     local ok, e = pcall(fn)
@@ -166,20 +195,38 @@ local function safe(name, fn)
     return ok
 end
 
+-- stubs so the menu never calls a missing function when a module failed
 local function noop() end
-
-pcall(function() StarterGui:SetCore("SendNotification", {Title = "manex", Text = "UI 0.43 Loading...", Duration = 3}) end)
+local Fly = {Set = noop}
+local Bhop = {boost = 0, speed = 0, base = nil, Tick = noop, Cleanup = noop}
+local Light = {Apply = noop, RestoreAll = noop}
+local Hitbox = {Status = "module not loaded", RestoreAll = noop}
+local HitFX = {
+    Prepare = noop, Test = noop, Cleanup = noop,
+    SoundStatus = function() return "module not loaded" end,
+}
+local Stars = {Refresh = noop, Force = noop, Clear = noop}
+local Hat = {Request = noop, Clear = noop}
+local Dodge = {Cleanup = noop}
+local ESP = {Clear = noop}
+local Tracers = {Clear = noop}
 
 -- ═══════════════ STEALTH / ANTI-BAN HELPERS ═══════════════
-local Stealth = {JitterDuration = function(s) return s end, Move = function(r, cf) r.CFrame = cf end, Notify = noop}
-safe("Stealth", function()
+-- None of this can guarantee a game won't ban you. It only avoids the most
+-- obvious automation signatures: exact-interval actions, long instant
+-- teleports, and a stream of notifications.
+local Stealth = {}
+do
     local activeTween
+
     function Stealth.JitterDuration(sec)
         if State.StealthEnabled and State.StealthJitter then
             return sec * (0.85 + math.random() * 0.3)
         end
         return sec
     end
+
+    -- Only long jumps are tweened, short moves (orbit steps) stay instant
     function Stealth.Move(root, targetCFrame, studs)
         if State.StealthEnabled and State.StealthSmooth and studs > 20 then
             if activeTween and activeTween.PlaybackState == Enum.PlaybackState.Playing then return end
@@ -190,14 +237,24 @@ safe("Stealth", function()
             root.CFrame = targetCFrame
         end
     end
+
     function Stealth.Notify(title, text)
         if State.StealthEnabled and State.StealthSilent then return end
         pcall(function() StarterGui:SetCore("SendNotification", {Title = title, Text = text, Duration = 4}) end)
     end
-end)
+end
 
--- ═══════════════ LIGHT ═══════════════
-local Light = {Apply = noop, RestoreAll = noop}
+-- Swing events: Hitbox touch assist and hit-sound detection listen to these
+local SwingListeners = {}
+local lastSwingFire = -1
+local function fireSwing()
+    local now = os.clock()
+    if now - lastSwingFire < 0.03 then return end
+    lastSwingFire = now
+    for _, f in ipairs(SwingListeners) do pcall(f) end
+end
+
+-- ═══════════════ LIGHT MODULE (Bright / Fullbright) ═══════════════
 safe("Light", function()
     local props = {"Brightness", "Ambient", "OutdoorAmbient", "FogEnd", "GlobalShadows"}
     local saved = {}
@@ -206,6 +263,7 @@ safe("Light", function()
         if ok then saved[p] = v end
     end
     local function set(p, v) pcall(function() Lighting[p] = v end) end
+
     function Light.Apply()
         if not State.LightEnabled then return end
         if State.LightMode == "Bright" then
@@ -222,8 +280,7 @@ safe("Light", function()
     end
 end)
 
--- ═══════════════ FLY ═══════════════
-local Fly = {Set = noop}
+-- ═══════════════ FLY MODULE ═══════════════
 safe("Fly", function()
     local bv, bg, conn, controls
     local savedPlatformStand
@@ -260,6 +317,7 @@ safe("Fly", function()
         cleanup()
         State.FlyEnabled = on
         if not on then return end
+
         conn = RunService.RenderStepped:Connect(function()
             if State.IsDestroyed or not State.FlyEnabled then return end
             local char = LocalPlayer.Character
@@ -302,7 +360,9 @@ safe("Fly", function()
 end)
 
 -- ═══════════════ BHOP ═══════════════
-local Bhop = {boost = 0, speed = 0, base = nil, Tick = noop}
+-- Auto mode hops while you move. Hold mode follows the touch jump button or Space.
+-- Speed gain is applied to WalkSpeed AND to your air velocity, so it still works
+-- when the game keeps resetting WalkSpeed.
 safe("Bhop", function()
     local jumpHeld = false
     local jumpConns = {}
@@ -336,6 +396,12 @@ safe("Bhop", function()
         Bhop.base = nil
         Bhop.boost = 0
     end))
+
+    function Bhop.Cleanup()
+        for _, c in ipairs(jumpConns) do c:Disconnect() end
+        jumpConns = {}
+        reset(getHum())
+    end
 
     function Bhop.Tick(dt)
         if State.IsDestroyed then return end
@@ -392,7 +458,7 @@ safe("Bhop", function()
     end
 end)
 
--- ═══════════════ TARGETING ═══════════════
+-- ═══════════════ TARGETING (event-driven NPC cache) ═══════════════
 local npcSet = {}
 local npcScanned = false
 
@@ -420,6 +486,7 @@ task.spawn(function()
             or (State.TPFollowEnabled and (State.FollowMode == "All" or State.FollowMode == "NPCs"))
             or (State.DodgeEnabled and State.DodgeTarget ~= "Players")
             or (State.HitEnabled and State.HitMode == "Enemies" and State.HitTarget ~= "Players")
+            or (State.SwordHitSound or State.HitFlash or State.HitParticles)
             or (State.HatEnabled and modeNeedsNPC(State.HatShow))
             or (State.StarEnabled and modeNeedsNPC(State.StarShow))
         if needNPCs and not npcScanned then
@@ -557,6 +624,7 @@ local function getBestTarget()
     return best
 end
 
+-- Auto Aim (camera + body facing, no Shift Lock needed)
 safe("AutoAim", function()
     RunService:BindToRenderStep("manex_aim", Enum.RenderPriority.Camera.Value + 1, function()
         if State.IsDestroyed or not State.AutoLock then return end
@@ -580,29 +648,42 @@ safe("AutoAim", function()
     end)
 end)
 
+-- ═══════════════ RECONSTRUCTED FROM HERE (original upload was cut off) ═══════════════
+
+-- ═══════════════ FOLDERS ═══════════════
+local fxFolder = Instance.new("Folder")
+fxFolder.Name = "manex_fx"
+mount(fxFolder)
+
+local particlesFolder = Instance.new("Folder")
+particlesFolder.Name = "manex_particles"
+particlesFolder.Parent = Workspace
+Guis[#Guis + 1] = particlesFolder
+
 -- ═══════════════ FOV CIRCLE ═══════════════
-local fovGui = Instance.new("ScreenGui")
-fovGui.Name = "manex_fov"
-fovGui.ResetOnSpawn = false
-fovGui.IgnoreGuiInset = true
-fovGui.DisplayOrder = 997
-
-local circleFrame = Instance.new("Frame")
-circleFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-circleFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
-circleFrame.Size = UDim2.new(0, State.CircleRadius * 2, 0, State.CircleRadius * 2)
-circleFrame.BackgroundColor3 = PALETTE.Purple
-circleFrame.BackgroundTransparency = 1
-circleFrame.BorderSizePixel = 0
-circleFrame.Active = false
-circleFrame.Visible = false
-circleFrame.Parent = fovGui
-Instance.new("UICorner", circleFrame).CornerRadius = UDim.new(1, 0)
-local circleStroke = Instance.new("UIStroke", circleFrame)
-circleStroke.Color = PALETTE.Purple
-circleStroke.Thickness = State.CircleThickness
-
 safe("FOVCircle", function()
+    local fovGui = Instance.new("ScreenGui")
+    fovGui.Name = "manex_fov"
+    fovGui.ResetOnSpawn = false
+    fovGui.IgnoreGuiInset = true
+    fovGui.DisplayOrder = 997
+    mount(fovGui)
+
+    local circleFrame = Instance.new("Frame")
+    circleFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+    circleFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+    circleFrame.Size = UDim2.new(0, State.CircleRadius * 2, 0, State.CircleRadius * 2)
+    circleFrame.BackgroundColor3 = PALETTE.Purple
+    circleFrame.BackgroundTransparency = 1
+    circleFrame.BorderSizePixel = 0
+    circleFrame.Active = false
+    circleFrame.Visible = false
+    circleFrame.Parent = fovGui
+    Instance.new("UICorner", circleFrame).CornerRadius = UDim.new(1, 0)
+    local circleStroke = Instance.new("UIStroke", circleFrame)
+    circleStroke.Color = PALETTE.Purple
+    circleStroke.Thickness = State.CircleThickness
+
     track(RunService.RenderStepped:Connect(function()
         if State.IsDestroyed then return end
         circleFrame.Visible = State.CircleEnabled
@@ -618,126 +699,234 @@ safe("FOVCircle", function()
 end)
 
 -- ═══════════════ ESP ═══════════════
-local espFolder = Instance.new("Folder")
-espFolder.Name = "manex_esp"
-
-local espObjs = {}
-local function clearESP(model)
-    local o = espObjs[model]
-    if o then
-        for _, inst in pairs(o) do
-            if typeof(inst) == "Instance" then inst:Destroy() end
-        end
-        espObjs[model] = nil
-    end
-end
-
-local function makeESP(model, root, color)
-    local hl = Instance.new("Highlight")
-    hl.Adornee = model
-    hl.FillColor = color
-    hl.OutlineColor = color
-    hl.FillTransparency = 0.6
-    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-    hl.Parent = espFolder
-
-    local bb = Instance.new("BillboardGui")
-    bb.Adornee = root
-    bb.Size = UDim2.new(0, 160, 0, 30)
-    bb.StudsOffset = Vector3.new(0, 3.2, 0)
-    bb.AlwaysOnTop = true
-    bb.Parent = espFolder
-
-    local label = Instance.new("TextLabel")
-    label.Size = UDim2.new(1, 0, 1, 0)
-    label.BackgroundTransparency = 1
-    label.TextColor3 = color
-    label.TextStrokeTransparency = 0.5
-    label.TextSize = 13
-    label.Font = Enum.Font.GothamBold
-    label.Text = ""
-    label.Parent = bb
-
-    local box = Instance.new("SelectionBox")
-    box.Adornee = model
-    box.Color3 = color
-    box.LineThickness = 0.03
-    box.SurfaceTransparency = 1
-    box.Parent = espFolder
-
-    local o = {hl = hl, bb = bb, label = label, box = box}
-    espObjs[model] = o
-    return o
-end
-
 safe("ESP", function()
+    local espFolder = Instance.new("Folder")
+    espFolder.Name = "manex_esp"
+    mount(espFolder)
+
+    local espObjs = {}
+    local ESP_HL_CAP = 28
+
+    local function clearESP(model)
+        local o = espObjs[model]
+        if o then
+            for _, inst in pairs(o) do
+                if typeof(inst) == "Instance" then inst:Destroy() end
+            end
+            espObjs[model] = nil
+        end
+    end
+
+    function ESP.Clear()
+        local keys = {}
+        for m in pairs(espObjs) do keys[#keys + 1] = m end
+        for _, m in ipairs(keys) do clearESP(m) end
+    end
+
+    local function healthColor(f)
+        return Color3.fromRGB(255, 60, 60):Lerp(Color3.fromRGB(80, 255, 120), math.clamp(f, 0, 1))
+    end
+
+    local function makeESP(model, root)
+        local hl = Instance.new("Highlight")
+        hl.Adornee = model
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.FillTransparency = 0.6
+        hl.Parent = espFolder
+
+        local bb = Instance.new("BillboardGui")
+        bb.Adornee = root
+        bb.Size = UDim2.new(0, 170, 0, 46)
+        bb.StudsOffset = Vector3.new(0, 3.5, 0)
+        bb.AlwaysOnTop = true
+        bb.LightInfluence = 0
+        bb.Parent = espFolder
+
+        local nameL = Instance.new("TextLabel")
+        nameL.Size = UDim2.new(1, 0, 0, 16)
+        nameL.BackgroundTransparency = 1
+        nameL.TextStrokeTransparency = 0.45
+        nameL.TextSize = State.ESPTextSize
+        nameL.Font = Enum.Font.GothamBold
+        nameL.Text = ""
+        nameL.Parent = bb
+
+        local barBg = Instance.new("Frame")
+        barBg.Size = UDim2.new(0, 110, 0, 6)
+        barBg.Position = UDim2.new(0.5, -55, 0, 19)
+        barBg.BackgroundColor3 = Color3.fromRGB(20, 20, 24)
+        barBg.BackgroundTransparency = 0.2
+        barBg.BorderSizePixel = 0
+        barBg.Parent = bb
+        Instance.new("UICorner", barBg).CornerRadius = UDim.new(1, 0)
+        local barStroke = Instance.new("UIStroke", barBg)
+        barStroke.Color = Color3.fromRGB(0, 0, 0)
+        barStroke.Thickness = 1
+        barStroke.Transparency = 0.3
+
+        local barFill = Instance.new("Frame")
+        barFill.Size = UDim2.new(1, 0, 1, 0)
+        barFill.BackgroundColor3 = Color3.fromRGB(80, 255, 120)
+        barFill.BorderSizePixel = 0
+        barFill.Parent = barBg
+        Instance.new("UICorner", barFill).CornerRadius = UDim.new(1, 0)
+
+        local info = Instance.new("TextLabel")
+        info.Size = UDim2.new(1, 0, 0, 14)
+        info.Position = UDim2.new(0, 0, 0, 28)
+        info.BackgroundTransparency = 1
+        info.TextColor3 = Theme.Text
+        info.TextStrokeTransparency = 0.5
+        info.TextSize = 11
+        info.Font = Enum.Font.GothamMedium
+        info.Text = ""
+        info.Parent = bb
+
+        local box = Instance.new("SelectionBox")
+        box.Adornee = model
+        box.LineThickness = 0.03
+        box.SurfaceTransparency = 1
+        box.Parent = espFolder
+
+        local o = {hl = hl, bb = bb, nameL = nameL, barBg = barBg, barFill = barFill, info = info, box = box, frac = 1, vis = true, visT = 0}
+        espObjs[model] = o
+        return o
+    end
+
     local acc = 0
     track(RunService.Heartbeat:Connect(function(dt)
         if State.IsDestroyed then return end
         acc = acc + dt
-        if acc < 0.1 then return end
+        if acc < 0.05 then return end
         acc = 0
 
+        local now = os.clock()
         local myRoot = getRoot()
-        local wanted = {}
-        if State.ESPEnabled then
+        local list = {}
+        if State.ESPEnabled and myRoot then
             local wantP, wantN = modeFlags(State.ESPTarget)
             for _, t in ipairs(collectTargets(wantP, wantN)) do
                 local m = t.model
                 local r = m:FindFirstChild("HumanoidRootPart")
                 local h = m:FindFirstChildOfClass("Humanoid")
                 if r and h and h.Health > 0 then
-                    wanted[m] = true
-                    local o = espObjs[m]
-                    if not o or not o.bb.Parent then
-                        clearESP(m)
-                        o = makeESP(m, r, t.player and PLAYER_COLOR or NPC_COLOR)
-                    end
-                    o.hl.Enabled = State.ShowHighlight
-                    o.box.Visible = State.ShowBox
-                    local name = t.player and t.player.DisplayName or m.Name
-                    if State.ShowDistance and myRoot then
-                        local d = math.floor((r.Position - myRoot.Position).Magnitude)
-                        o.label.Text = name .. " [" .. d .. "]"
-                    else
-                        o.label.Text = name
+                    local d = (r.Position - myRoot.Position).Magnitude
+                    if d <= State.ESPMaxDist then
+                        list[#list + 1] = {m = m, r = r, h = h, d = d, t = t}
                     end
                 end
             end
+            table.sort(list, function(a, b) return a.d < b.d end)
         end
+
+        local wanted = {}
+        local visChecks = 0
+        for i, e in ipairs(list) do
+            local m = e.m
+            wanted[m] = true
+            local o = espObjs[m]
+            if not o or not o.bb.Parent then
+                clearESP(m)
+                o = makeESP(m, e.r)
+            end
+
+            local frac = e.h.MaxHealth > 0 and (e.h.Health / e.h.MaxHealth) or 0
+            o.frac = o.frac + (frac - o.frac) * 0.4
+
+            local color
+            local mode = State.ESPColorMode
+            if mode == "Health" then
+                color = healthColor(o.frac)
+            elseif mode == "Visible" then
+                if now - o.visT > 0.25 and visChecks < 10 then
+                    visChecks = visChecks + 1
+                    o.visT = now
+                    local part = m:FindFirstChild("Head") or e.r
+                    o.vis = isVisible(part, m)
+                end
+                color = o.vis and Color3.fromRGB(90, 255, 140) or Color3.fromRGB(255, 80, 80)
+            elseif mode == "Rainbow" then
+                color = Color3.fromHSV((os.clock() * 0.25 + i * 0.08) % 1, 0.75, 1)
+            else
+                color = e.t.player and PLAYER_COLOR or NPC_COLOR
+            end
+
+            local fade = State.ESPFade and math.clamp(e.d / State.ESPMaxDist, 0, 1) or 0
+
+            o.nameL.Visible = State.ESPName
+            o.nameL.TextSize = State.ESPTextSize
+            o.nameL.TextColor3 = color
+            o.nameL.Text = e.t.player and e.t.player.DisplayName or m.Name
+
+            o.barBg.Visible = State.ESPHealth
+            o.barFill.Size = UDim2.new(math.clamp(o.frac, 0, 1), 0, 1, 0)
+            o.barFill.BackgroundColor3 = healthColor(o.frac)
+
+            local parts = {}
+            if State.ESPHealth then parts[#parts + 1] = math.floor(e.h.Health + 0.5) .. " HP" end
+            if State.ShowDistance then parts[#parts + 1] = math.floor(e.d) .. "m" end
+            if State.ESPTool then
+                local tool = m:FindFirstChildOfClass("Tool")
+                if tool then parts[#parts + 1] = tool.Name end
+            end
+            o.info.Visible = #parts > 0
+            o.info.Text = table.concat(parts, "  |  ")
+
+            o.hl.Enabled = State.ShowHighlight and i <= ESP_HL_CAP
+            o.hl.FillColor = color
+            o.hl.OutlineColor = color
+            o.hl.FillTransparency = 0.55 + 0.35 * fade
+            o.hl.OutlineTransparency = 0.05 + 0.5 * fade
+
+            o.box.Visible = State.ShowBox
+            o.box.Color3 = color
+        end
+
+        local stale = {}
         for m in pairs(espObjs) do
-            if not wanted[m] then clearESP(m) end
+            if not wanted[m] then stale[#stale + 1] = m end
         end
+        for _, m in ipairs(stale) do clearESP(m) end
     end))
 end)
 
 -- ═══════════════ TRACER LINES ═══════════════
-local tracerGui = Instance.new("ScreenGui")
-tracerGui.Name = "manex_tracers"
-tracerGui.ResetOnSpawn = false
-tracerGui.IgnoreGuiInset = true
-tracerGui.DisplayOrder = 998
-
-local tracers = {}
-local function clearTracer(model)
-    local l = tracers[model]
-    if l then l:Destroy(); tracers[model] = nil end
-end
-local function makeTracer(color)
-    local f = Instance.new("Frame")
-    f.AnchorPoint = Vector2.new(0.5, 0.5)
-    f.BackgroundColor3 = color
-    f.BorderSizePixel = 0
-    f.Size = UDim2.new(0, 0, 0, 1.5)
-    f.Parent = tracerGui
-    return f
-end
-
 safe("Tracers", function()
+    local tracerGui = Instance.new("ScreenGui")
+    tracerGui.Name = "manex_tracers"
+    tracerGui.ResetOnSpawn = false
+    tracerGui.IgnoreGuiInset = true
+    tracerGui.DisplayOrder = 998
+    mount(tracerGui)
+
+    local tracers = {}
+
+    local function clearTracer(model)
+        local l = tracers[model]
+        if l then l:Destroy(); tracers[model] = nil end
+    end
+
+    function Tracers.Clear()
+        local keys = {}
+        for m in pairs(tracers) do keys[#keys + 1] = m end
+        for _, m in ipairs(keys) do clearTracer(m) end
+    end
+
+    local function makeTracer(color)
+        local f = Instance.new("Frame")
+        f.AnchorPoint = Vector2.new(0.5, 0.5)
+        f.BackgroundColor3 = color
+        f.BorderSizePixel = 0
+        f.Size = UDim2.new(0, 0, 0, 1.5)
+        f.Parent = tracerGui
+        return f
+    end
+
     track(RunService.RenderStepped:Connect(function()
         if State.IsDestroyed then return end
         local cam = Workspace.CurrentCamera
         local wanted = {}
+
         if cam and State.TracerEnabled then
             local vp = cam.ViewportSize
             local origin = Vector2.new(vp.X / 2, vp.Y)
@@ -764,1334 +953,1529 @@ safe("Tracers", function()
                 end
             end
         end
+
+        local stale = {}
         for m in pairs(tracers) do
-            if not wanted[m] then clearTracer(m) end
+            if not wanted[m] then stale[#stale + 1] = m end
         end
+        for _, m in ipairs(stale) do clearTracer(m) end
     end))
 end)
 
--- ═══════════════ FX CONTAINERS ═══════════════
-local fxFolder = Instance.new("Folder")
-fxFolder.Name = "manex_fx"
-
-local hatFolder = Instance.new("Folder")
-hatFolder.Name = "manex_hats"
-
-local particlesFolder = Instance.new("Folder")
-particlesFolder.Name = "manex_particles"
-
--- ═══════════════ HIT PARTICLES ═══════════════
-local Particles = {Burst = noop}
-safe("Particles", function()
-    function Particles.Burst(pos, color, amount)
-        local part = Instance.new("Part")
-        part.Size = Vector3.new(0.05, 0.05, 0.05)
-        part.Transparency = 1
-        part.Anchored = true
-        part.CanCollide = false
-        part.CanTouch = false
-        part.CanQuery = false
-        part.CastShadow = false
-        part.CFrame = CFrame.new(pos)
-        part.Parent = particlesFolder
-
-        local att = Instance.new("Attachment")
-        att.Parent = part
-        local e = Instance.new("ParticleEmitter")
-        e.Parent = att
-        e.Enabled = false
-        e.LightEmission = 1
-        e.LightInfluence = 0
-        e.Color = ColorSequence.new(color)
-        e.Size = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 0.55),
-            NumberSequenceKeypoint.new(1, 0),
-        })
-        e.Transparency = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 0.15),
-            NumberSequenceKeypoint.new(1, 1),
-        })
-        e.Lifetime = NumberRange.new(0.25, 0.45)
-        e.Speed = NumberRange.new(6, 16)
-        e.SpreadAngle = Vector2.new(180, 180)
-        e.Rotation = NumberRange.new(0, 360)
-        e.Texture = "rbxasset://textures/particles/sparkles_main.dds"
-        e:Emit(amount or 14)
-        Debris:AddItem(part, 1.5)
-    end
-end)
-
--- ═══════════════ INVENTORY ═══════════════
-local Inv = {listeners = {}, sig = "", tools = function() return {} end, names = function() return {} end, find = function() return nil end, poll = noop}
-safe("Inventory", function()
-    function Inv.tools()
-        local list = {}
-        local function scan(c)
-            if c then
-                for _, t in ipairs(c:GetChildren()) do
-                    if t:IsA("Tool") then list[#list + 1] = t end
-                end
-            end
-        end
-        scan(LocalPlayer:FindFirstChildOfClass("Backpack"))
-        scan(LocalPlayer.Character)
-        return list
-    end
-    function Inv.names()
-        local names, seen = {}, {}
-        for _, t in ipairs(Inv.tools()) do
-            if not seen[t.Name] then
-                seen[t.Name] = true
-                names[#names + 1] = t.Name
-            end
-        end
-        table.sort(names)
-        return names
-    end
-    function Inv.find(name)
-        for _, t in ipairs(Inv.tools()) do
-            if t.Name == name then return t end
-        end
-        return nil
-    end
-    function Inv.poll()
-        local sig = table.concat(Inv.names(), "|")
-        if sig ~= Inv.sig then
-            Inv.sig = sig
-            for _, f in ipairs(Inv.listeners) do pcall(f) end
-        end
-    end
-end)
-
--- ═══════════════ HITBOX ═══════════════
-local Hitbox = {Update = noop, RestoreAll = noop}
+-- ═══════════════ HITBOX (weapon reach / enemy range sphere + touch assist) ═══════════════
+-- Weapon : enlarges your held tool's Handle (real reach when the game detects hits on your client).
+-- Enemies: never resizes enemy parts. Shows a sphere locked to each target root. The sphere
+--          radius is the range inside which Touch Assist fires touch events while you swing.
 safe("Hitbox", function()
-    local savedWeapon
-    local weaponBox
-    local ghosts = {}
+    local origProps = {}
+    local weaponAdorn
+    local sphereAdorns = {}
+    local acc = 0
+    local pulseUntil, lastFire = 0, 0
+    local canTouch = firetouchinterest ~= nil
 
-    local function restoreWeapon()
-        if savedWeapon then
-            local p = savedWeapon.part
-            if p and p.Parent then
-                pcall(function()
-                    p.Size = savedWeapon.size
-                    p.CanCollide = savedWeapon.cc
-                    p.Massless = savedWeapon.ml
-                end)
-            end
-            savedWeapon = nil
+    SwingListeners[#SwingListeners + 1] = function() pulseUntil = os.clock() + 0.35 end
+
+    local function restorePart(p)
+        local o = origProps[p]
+        if o and p.Parent then
+            pcall(function()
+                p.Size = o.size
+                p.CanCollide = o.collide
+                p.Massless = o.massless
+            end)
         end
-        if weaponBox then weaponBox:Destroy(); weaponBox = nil end
+        origProps[p] = nil
     end
 
-    local function applyWeapon(p, size)
-        if not savedWeapon or savedWeapon.part ~= p then
-            restoreWeapon()
-            savedWeapon = {part = p, size = p.Size, cc = p.CanCollide, ml = p.Massless}
+    local function restoreWeapon(except)
+        local list = {}
+        for p in pairs(origProps) do
+            if p ~= except then list[#list + 1] = p end
         end
-        local v = Vector3.new(size, size, size)
-        if p.Size ~= v then p.Size = v end
-        p.CanCollide = false
-        p.Massless = true
-        if State.HitShow then
-            if not weaponBox or not weaponBox.Parent then
-                weaponBox = Instance.new("SelectionBox")
-                weaponBox.LineThickness = 0.03
-                weaponBox.SurfaceTransparency = 0.85
-                weaponBox.Parent = fxFolder
-            end
-            local c = paletteColor(State.HitColor)
-            weaponBox.Adornee = p
-            weaponBox.Color3 = c
-            weaponBox.SurfaceColor3 = c
-        elseif weaponBox then
-            weaponBox:Destroy(); weaponBox = nil
+        for _, p in ipairs(list) do restorePart(p) end
+        if not except and weaponAdorn then
+            weaponAdorn:Destroy()
+            weaponAdorn = nil
         end
     end
 
-    local function clearGhost(r)
-        local g = ghosts[r]
-        if g then g:Destroy(); ghosts[r] = nil end
-    end
-
-    local function updateEnemies()
-        local wanted = {}
-        local wantP, wantN = modeFlags(State.HitTarget)
-        for _, t in ipairs(collectTargets(wantP, wantN)) do
-            local r = t.model:FindFirstChild("HumanoidRootPart")
-            local h = t.model:FindFirstChildOfClass("Humanoid")
-            if r and h and h.Health > 0 then
-                wanted[r] = true
-                local g = ghosts[r]
-                if not g or not g.Parent then
-                    g = Instance.new("BoxHandleAdornment")
-                    g.Adornee = r
-                    g.ZIndex = 1
-                    g.Parent = fxFolder
-                    ghosts[r] = g
-                end
-                local c = paletteColor(State.HitColor)
-                g.Size = Vector3.new(State.HitSize, State.HitSize, State.HitSize)
-                g.Color3 = c
-                g.Transparency = State.HitShow and 0.75 or 1
-            end
-        end
-        for r in pairs(ghosts) do
-            if not wanted[r] then clearGhost(r) end
+    local function clearSpheres()
+        local list = {}
+        for k in pairs(sphereAdorns) do list[#list + 1] = k end
+        for _, k in ipairs(list) do
+            sphereAdorns[k]:Destroy()
+            sphereAdorns[k] = nil
         end
     end
 
     function Hitbox.RestoreAll()
-        restoreWeapon()
-        for r in pairs(ghosts) do clearGhost(r) end
+        restoreWeapon(nil)
+        clearSpheres()
     end
 
-    function Hitbox.Update()
+    local function handleOf(tool)
+        return tool and (tool:FindFirstChild("Handle") or tool:FindFirstChildWhichIsA("BasePart"))
+    end
+
+    track(RunService.Heartbeat:Connect(function(dt)
+        if State.IsDestroyed then return end
+        local now = os.clock()
+
         if not State.HitEnabled then
-            if savedWeapon or next(ghosts) then Hitbox.RestoreAll() end
+            if next(origProps) ~= nil or weaponAdorn or next(sphereAdorns) ~= nil then
+                Hitbox.RestoreAll()
+            end
+            Hitbox.Status = "Off"
             return
         end
+
+        local char = LocalPlayer.Character
+        local tool = char and char:FindFirstChildOfClass("Tool")
+        local handle = handleOf(tool)
+        local me = getRoot()
+
+        -- Touch Assist pulses (during a swing window)
+        if State.HitMode == "Enemies" and State.HitReal and canTouch and handle and me
+            and now < pulseUntil and now - lastFire >= 0.06 then
+            lastFire = now
+            local wantP, wantN = modeFlags(State.HitTarget)
+            local radius = State.HitSize / 2
+            local n = 0
+            for _, t in ipairs(collectTargets(wantP, wantN)) do
+                local r = t.model:FindFirstChild("HumanoidRootPart")
+                local h = t.model:FindFirstChildOfClass("Humanoid")
+                if r and h and h.Health > 0 and (r.Position - me.Position).Magnitude <= radius then
+                    n = n + 1
+                    for _, pn in ipairs({"HumanoidRootPart", "Head", "UpperTorso", "Torso"}) do
+                        local part = t.model:FindFirstChild(pn)
+                        if part and part:IsA("BasePart") then
+                            pcall(function()
+                                firetouchinterest(handle, part, 0)
+                                firetouchinterest(handle, part, 1)
+                            end)
+                        end
+                    end
+                    if n >= 3 then break end
+                end
+            end
+        end
+
+        acc = acc + dt
+        if acc < 0.1 then return end
+        acc = 0
+
         if State.HitMode == "Weapon" then
-            if next(ghosts) then for r in pairs(ghosts) do clearGhost(r) end end
-            local char = LocalPlayer.Character
-            local tool = char and char:FindFirstChildOfClass("Tool")
-            local handle = tool and tool:FindFirstChild("Handle")
+            clearSpheres()
             if handle and handle:IsA("BasePart") then
-                applyWeapon(handle, State.HitSize)
-            elseif savedWeapon then
-                restoreWeapon()
+                restoreWeapon(handle)
+                if not origProps[handle] then
+                    origProps[handle] = {size = handle.Size, collide = handle.CanCollide, massless = handle.Massless}
+                end
+                local v = Vector3.new(State.HitSize, State.HitSize, State.HitSize)
+                pcall(function()
+                    if handle.Size ~= v then handle.Size = v end
+                    handle.CanCollide = false
+                    handle.Massless = true
+                end)
+                if State.HitShow then
+                    if not weaponAdorn or not weaponAdorn.Parent then
+                        weaponAdorn = Instance.new("BoxHandleAdornment")
+                        weaponAdorn.AlwaysOnTop = true
+                        weaponAdorn.ZIndex = 1
+                        weaponAdorn.Transparency = 0.78
+                        weaponAdorn.Parent = fxFolder
+                    end
+                    weaponAdorn.Adornee = handle
+                    weaponAdorn.Size = handle.Size
+                    weaponAdorn.Color3 = paletteColor(State.HitColor)
+                elseif weaponAdorn then
+                    weaponAdorn:Destroy()
+                    weaponAdorn = nil
+                end
+                Hitbox.Status = "Weapon: handle extended to " .. State.HitSize .. " studs"
+            else
+                restoreWeapon(nil)
+                Hitbox.Status = "Weapon: equip a tool first"
             end
         else
-            if savedWeapon then restoreWeapon() end
-            updateEnemies()
+            restoreWeapon(nil)
+            local wanted = {}
+            if me and State.HitShow then
+                local wantP, wantN = modeFlags(State.HitTarget)
+                local list = {}
+                for _, t in ipairs(collectTargets(wantP, wantN)) do
+                    local r = t.model:FindFirstChild("HumanoidRootPart")
+                    local h = t.model:FindFirstChildOfClass("Humanoid")
+                    if r and h and h.Health > 0 then
+                        local d = (r.Position - me.Position).Magnitude
+                        if d <= 200 then list[#list + 1] = {r = r, d = d} end
+                    end
+                end
+                table.sort(list, function(a, b) return a.d < b.d end)
+                for i = 1, math.min(#list, 12) do
+                    local r = list[i].r
+                    wanted[r] = true
+                    local a = sphereAdorns[r]
+                    if not a or not a.Parent then
+                        a = Instance.new("SphereHandleAdornment")
+                        a.AlwaysOnTop = true
+                        a.ZIndex = 1
+                        a.Transparency = 0.82
+                        a.Adornee = r
+                        a.Parent = fxFolder
+                        sphereAdorns[r] = a
+                    end
+                    a.Radius = State.HitSize / 2
+                    a.Color3 = paletteColor(State.HitColor)
+                end
+            end
+            local stale = {}
+            for r in pairs(sphereAdorns) do
+                if not wanted[r] then stale[#stale + 1] = r end
+            end
+            for _, r in ipairs(stale) do
+                sphereAdorns[r]:Destroy()
+                sphereAdorns[r] = nil
+            end
+            if State.HitReal and canTouch then
+                Hitbox.Status = "Enemies: Touch Assist ON (swing inside the sphere)"
+            elseif State.HitReal then
+                Hitbox.Status = "Enemies: visual only (this executor lacks firetouchinterest)"
+            else
+                Hitbox.Status = "Enemies: Touch Assist off, visual only"
+            end
         end
-    end
+    end))
 end)
 
--- ═══════════════ SWORD ESP + HIT SOUND + HIT PARTICLES ═══════════════
-local HIT_PRESETS = {
+-- ═══════════════ HIT SOUND + HIT EFFECTS (damage-confirmed, preloaded) ═══════════════
+local HIT_SOUNDS = {
     Slash    = "rbxasset://sounds/swordslash.wav",
     Lunge    = "rbxasset://sounds/swordlunge.wav",
     Unsheath = "rbxasset://sounds/unsheath.wav",
+    Ping     = "rbxasset://sounds/electronicpingshort.wav",
+    Oof      = "rbxasset://sounds/uuhhh.mp3",
+    Splat    = "rbxasset://sounds/splat.wav",
+    Snap     = "rbxasset://sounds/snap.mp3",
+    Click    = "rbxasset://sounds/clickfast.wav",
 }
+local HIT_ORDER = {"Slash", "Lunge", "Unsheath", "Ping", "Oof", "Splat", "Snap", "Click", "Custom"}
+local KILL_ORDER = {"Ping", "Oof", "Splat", "Snap", "Click", "Slash", "Lunge", "Unsheath"}
 
-local function currentHitSoundId()
-    if State.HitSoundPreset == "Custom" then
-        local digits = tostring(State.HitSoundId or ""):match("%d+")
-        if digits and #digits >= 3 then
-            return "rbxassetid://" .. digits
-        end
-        return HIT_PRESETS.Slash
+local function resolveSoundId(preset, custom)
+    if preset == "Custom" then
+        local digits = tostring(custom or ""):match("%d+")
+        if digits and #digits >= 3 then return "rbxassetid://" .. digits end
+        return nil
     end
-    return HIT_PRESETS[State.HitSoundPreset] or HIT_PRESETS.Slash
+    return HIT_SOUNDS[preset]
 end
 
-local SwordFX = {Update = noop, PlayHit = noop, Cleanup = noop}
-safe("SwordFX", function()
-    local SWING_WINDOW = 0.7
-    local hl, curTool
+safe("HitFX", function()
+    local SWING_WINDOW = 1.0
+    local lastSwing, lastHit = -10, -10
+    local hpCache = setmetatable({}, {__mode = "k"})
+    local soundBank, soundOK = {}, {}
+    local curTool
     local toolConns = {}
-    local swingUntil, lastHit = 0, -10
+    local swordHl
+    local acc = 0
 
-    local function playHit()
+    SwingListeners[#SwingListeners + 1] = function() lastSwing = os.clock() end
+
+    local function active()
+        return State.SwordHitSound or State.HitFlash or State.HitParticles
+    end
+
+    local function prepare(id)
+        if soundBank[id] then return soundBank[id] end
         local s = Instance.new("Sound")
-        s.SoundId = currentHitSoundId()
-        s.Volume = math.clamp(State.HitVolume / 10, 0, 1)
+        s.Name = "manex_snd"
+        s.SoundId = id
+        s.Volume = 0
         s.Parent = SoundService
-        s:Play()
-        Debris:AddItem(s, 4)
-    end
-    SwordFX.PlayHit = playHit
-
-    local function onTouched(other)
-        if State.IsDestroyed then return end
-        if not (State.SwordHitSound or State.HitParticles or (State.SwordESP and State.HitFlash)) then return end
-        local now = os.clock()
-        if now > swingUntil or now - lastHit < 0.2 then return end
-        if not other or not other.Parent then return end
-        local myChar = LocalPlayer.Character
-        if myChar and other:IsDescendantOf(myChar) then return end
-        local m = other:FindFirstAncestorOfClass("Model")
-        local h = m and m:FindFirstChildOfClass("Humanoid")
-        if not h or h.Health <= 0 then return end
-
-        lastHit = now
-        if State.SwordHitSound then playHit() end
-        if State.HitParticles then
-            Particles.Burst(other.Position, paletteColor(State.HitParticleColor), State.HitParticleAmount)
-        end
-    end
-
-    local function unbind()
-        for _, c in ipairs(toolConns) do pcall(function() c:Disconnect() end) end
-        toolConns = {}
-    end
-    local function bindPart(p)
-        if p:IsA("BasePart") then
-            toolConns[#toolConns + 1] = p.Touched:Connect(onTouched)
-        end
-    end
-    local function bindTool(tool)
-        unbind()
-        curTool = tool
-        if not tool then return end
-        toolConns[#toolConns + 1] = tool.Activated:Connect(function()
-            swingUntil = os.clock() + SWING_WINDOW
+        soundBank[id] = s
+        task.spawn(function()
+            pcall(function() ContentProvider:PreloadAsync({s}) end)
+            local t0 = os.clock()
+            while not s.IsLoaded and os.clock() - t0 < 3 and not State.IsDestroyed do
+                task.wait(0.1)
+            end
+            soundOK[id] = s.IsLoaded and s.TimeLength > 0
         end)
-        for _, d in ipairs(tool:GetDescendants()) do bindPart(d) end
-        toolConns[#toolConns + 1] = tool.DescendantAdded:Connect(bindPart)
-    end
-
-    track(UserInputService.InputBegan:Connect(function(input, processed)
-        if processed or State.IsDestroyed or not curTool then return end
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            swingUntil = os.clock() + SWING_WINDOW
-        end
-    end))
-
-    function SwordFX.Update()
-        local char = LocalPlayer.Character
-        local tool = char and char:FindFirstChildOfClass("Tool")
-        if tool ~= curTool then bindTool(tool) end
-
-        if State.SwordESP and tool then
-            if not hl or not hl.Parent then
-                hl = Instance.new("Highlight")
-                hl.Name = "manex_sword"
-                hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-                hl.Parent = fxFolder
-            end
-            local c = paletteColor(State.SwordColor)
-            local base = math.clamp(State.SwordFill / 100, 0, 1)
-            local k = State.HitFlash and math.clamp(1 - (os.clock() - lastHit) / 0.25, 0, 1) or 0
-            hl.Adornee = tool
-            hl.FillColor = c
-            hl.OutlineColor = c:Lerp(Color3.new(1, 1, 1), k)
-            hl.FillTransparency = math.max(0, base - (base - 0.05) * k)
-            hl.OutlineTransparency = 0
-            hl.Enabled = true
-        elseif hl then
-            hl.Enabled = false
-            hl.Adornee = nil
-        end
-    end
-
-    function SwordFX.Cleanup()
-        unbind()
-        curTool = nil
-        if hl then hl:Destroy(); hl = nil end
-    end
-end)
-
--- ═══════════════ STAR TRAIL ═══════════════
-local Star = {Update = noop, DestroyAll = noop}
-safe("StarTrail", function()
-    local stars = {}
-    local function colorSeq()
-        if State.StarColor == "Rainbow" then
-            local pts = {}
-            for i = 0, 4 do
-                pts[#pts + 1] = ColorSequenceKeypoint.new(i / 4, Color3.fromHSV((i / 5) % 1, 0.7, 1))
-            end
-            return ColorSequence.new(pts)
-        end
-        return ColorSequence.new(PALETTE[State.StarColor] or PALETTE.Purple)
-    end
-    local function configure(e, halo)
-        local size = State.StarSize / 2 * (halo and 2.4 or 1)
-        local t = math.clamp(State.StarTransparency / 100, 0, 1)
-        if halo then t = math.clamp(t + 0.45, 0, 0.95) end
-        local life = State.StarLife / 10
-        e.Color = colorSeq()
-        e.LightEmission = 1
-        e.LightInfluence = 0
-        e.Rate = State.StarRate
-        e.Lifetime = NumberRange.new(life * 0.6, life * 1.2)
-        e.Speed = NumberRange.new(0.5, 3)
-        e.SpreadAngle = Vector2.new(State.StarSpread, State.StarSpread)
-        e.Rotation = NumberRange.new(0, 360)
-        e.RotSpeed = NumberRange.new(-60, 60)
-        e.Drag = 2
-        e.Acceleration = Vector3.new(0, State.StarFloat, 0)
-        e.EmissionDirection = Enum.NormalId.Top
-        e.Size = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, size),
-            NumberSequenceKeypoint.new(1, 0),
-        })
-        e.Transparency = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, t),
-            NumberSequenceKeypoint.new(1, 1),
-        })
-        local digits = tostring(State.StarTexture or ""):match("%d+")
-        if digits and #digits >= 3 then
-            e.Texture = "rbxassetid://" .. digits
-        else
-            e.Texture = "rbxasset://textures/particles/sparkles_main.dds"
-        end
-    end
-    local function destroyStar(char)
-        local s = stars[char]
-        if s then
-            if s.att then s.att:Destroy() end
-            stars[char] = nil
-        end
-    end
-    local function build(root)
-        local att = Instance.new("Attachment")
-        att.Name = "manex_star_att"
-        att.Position = Vector3.new(0, -2.8, 0)
-        att.Parent = root
-        local e1 = Instance.new("ParticleEmitter")
-        e1.Name = "manex_stars"
-        e1.Enabled = false
-        e1.Parent = att
-        local e2 = Instance.new("ParticleEmitter")
-        e2.Name = "manex_stars_halo"
-        e2.Enabled = false
-        e2.Parent = att
-        return {att = att, e1 = e1, e2 = e2}
-    end
-    function Star.DestroyAll()
-        for c in pairs(stars) do destroyStar(c) end
-    end
-    function Star.Update()
-        if not State.StarEnabled then
-            if next(stars) then Star.DestroyAll() end
-            return
-        end
-        local key = table.concat({
-            State.StarColor, State.StarSize, State.StarRate, State.StarLife,
-            State.StarSpread, State.StarFloat, State.StarTransparency, tostring(State.StarTexture),
-        }, "|")
-        local wanted = {}
-        for _, e in ipairs(fxModels(State.StarShow)) do
-            local char = e.model
-            local root = char:FindFirstChild("HumanoidRootPart")
-            local hum = char:FindFirstChildOfClass("Humanoid")
-            if root and hum and hum.Health > 0 then
-                wanted[char] = true
-                local s = stars[char]
-                if not s or not s.att.Parent or s.att.Parent ~= root then
-                    destroyStar(char)
-                    s = build(root)
-                    stars[char] = s
-                end
-                if s.key ~= key then
-                    configure(s.e1, false)
-                    configure(s.e2, true)
-                    s.key = key
-                end
-                local moving = true
-                if State.StarOnlyMoving then
-                    local v = root.AssemblyLinearVelocity
-                    moving = hum.MoveDirection.Magnitude > 0.1 or Vector3.new(v.X, 0, v.Z).Magnitude > 2
-                end
-                s.e1.Enabled = moving
-                s.e2.Enabled = moving and State.StarHalo
-            end
-        end
-        for c in pairs(stars) do
-            if not wanted[c] then destroyStar(c) end
-        end
-    end
-end)
-
--- ═══════════════ VISUAL HAT ═══════════════
-local HAT_STYLE_ORDER = {"Farmer", "Halo", "Wizard", "Crown", "TopHat"}
-local Hat = {Update = noop, Step = noop, DestroyAll = noop}
-safe("Hat", function()
-    local hats = {}
-    local STRAW = Color3.fromRGB(226, 196, 120)
-    local BAND = Color3.fromRGB(110, 70, 40)
-    local GOLD = Color3.fromRGB(255, 215, 100)
-    local SMOOTH = Enum.Material.SmoothPlastic
-
-    local function cyl(h, r, y, color, mat)
-        return {
-            shape = "Cylinder", size = Vector3.new(h, r * 2, r * 2),
-            cf = CFrame.new(0, y, 0) * CFrame.Angles(0, 0, math.rad(90)),
-            color = color, mat = mat or SMOOTH,
-        }
-    end
-    local function block(sx, sy, sz, cf, color, mat)
-        return {shape = "Block", size = Vector3.new(sx, sy, sz), cf = cf, color = color, mat = mat or SMOOTH}
-    end
-
-    local STYLES = {}
-    STYLES.Farmer = function(u, c)
-        return {
-            cyl(0.08 * u, 1.15 * u, 0.04 * u, c or STRAW),
-            cyl(0.5 * u, 0.62 * u, 0.3 * u, c or STRAW),
-            cyl(0.12 * u, 0.64 * u, 0.14 * u, BAND),
-        }
-    end
-    STYLES.Halo = function(u, c)
-        local out = {}
-        local n = 16
-        for i = 1, n do
-            local a = (i / n) * math.pi * 2
-            local pos = Vector3.new(math.cos(a) * 0.72 * u, 0.85 * u, math.sin(a) * 0.72 * u)
-            local tangent = Vector3.new(-math.sin(a), 0, math.cos(a))
-            out[#out + 1] = block(0.12 * u, 0.07 * u, 0.32 * u, CFrame.lookAt(pos, pos + tangent),
-                c or Color3.fromRGB(255, 240, 170), Enum.Material.Neon)
-        end
-        return out
-    end
-    STYLES.Wizard = function(u, c)
-        local col = c or Color3.fromRGB(95, 60, 190)
-        return {
-            cyl(0.06 * u, 1.1 * u, 0.03 * u, col),
-            cyl(0.3 * u, 0.78 * u, 0.2 * u, col),
-            cyl(0.3 * u, 0.58 * u, 0.5 * u, col),
-            cyl(0.3 * u, 0.4 * u, 0.8 * u, col),
-            cyl(0.3 * u, 0.2 * u, 1.08 * u, col),
-        }
-    end
-    STYLES.Crown = function(u, c)
-        local col = c or GOLD
-        local out = {cyl(0.28 * u, 0.66 * u, 0.14 * u, col, Enum.Material.Metal)}
-        for i = 1, 6 do
-            local a = (i / 6) * math.pi * 2
-            out[#out + 1] = block(0.16 * u, 0.34 * u, 0.16 * u,
-                CFrame.new(math.cos(a) * 0.56 * u, 0.45 * u, math.sin(a) * 0.56 * u), col, Enum.Material.Metal)
-        end
-        return out
-    end
-    STYLES.TopHat = function(u, c)
-        local col = c or Color3.fromRGB(28, 28, 34)
-        return {
-            cyl(0.05 * u, 0.95 * u, 0.03 * u, col),
-            cyl(0.85 * u, 0.6 * u, 0.45 * u, col),
-            cyl(0.14 * u, 0.61 * u, 0.16 * u, c or Color3.fromRGB(190, 50, 60)),
-        }
-    end
-
-    local function destroyHat(char)
-        local h = hats[char]
-        if h then
-            if h.hl then h.hl:Destroy() end
-            if h.model then h.model:Destroy() end
-            hats[char] = nil
-        end
-    end
-    local function buildHat(head)
-        local u = math.max(head.Size.Y, head.Size.Z) * (State.HatScale / 100)
-        local over = (State.HatColor ~= "Default") and paletteColor(State.HatColor) or nil
-        local descs = (STYLES[State.HatStyle] or STYLES.Farmer)(u, over)
-        local model = Instance.new("Model")
-        model.Name = "manex_hat"
-        local parts = {}
-        for _, d in ipairs(descs) do
-            local p = Instance.new("Part")
-            p.Anchored = true
-            p.CanCollide = false
-            p.CanTouch = false
-            p.CanQuery = false
-            p.Massless = true
-            p.CastShadow = false
-            p.Material = d.mat
-            p.Color = d.color
-            if d.shape == "Cylinder" then p.Shape = Enum.PartType.Cylinder end
-            p.Size = d.size
-            p.Parent = model
-            parts[#parts + 1] = {part = p, cf = d.cf}
-        end
-        model.Parent = hatFolder
-        local hl = Instance.new("Highlight")
-        hl.Name = "manex_hat_glow"
-        hl.Parent = fxFolder
-        return {model = model, parts = parts, hl = hl}
-    end
-
-    function Hat.DestroyAll()
-        for c in pairs(hats) do destroyHat(c) end
-    end
-
-    function Hat.Update()
-        if not State.HatEnabled then
-            if next(hats) then Hat.DestroyAll() end
-            return
-        end
-        local wanted = {}
-        for _, e in ipairs(fxModels(State.HatShow)) do
-            local char = e.model
-            local head = char:FindFirstChild("Head")
-            local hum = char:FindFirstChildOfClass("Humanoid")
-            if head and head:IsA("BasePart") and hum and hum.Health > 0 then
-                wanted[char] = true
-                local key = State.HatStyle .. "|" .. State.HatScale .. "|" .. State.HatColor
-                    .. "|" .. head.Size.Y .. "|" .. head.Size.Z
-                local h = hats[char]
-                if not h or h.key ~= key or not h.model.Parent then
-                    destroyHat(char)
-                    h = buildHat(head)
-                    h.key = key
-                    hats[char] = h
-                end
-                h.head = head
-                if State.HatColor == "Rainbow" then
-                    local rc = paletteColor("Rainbow")
-                    for _, p in ipairs(h.parts) do p.part.Color = rc end
-                end
-                local hl = h.hl
-                if State.HatGlow then
-                    local gc = paletteColor(State.HatGlowColor)
-                    hl.Adornee = h.model
-                    hl.FillColor = gc
-                    hl.OutlineColor = gc
-                    hl.FillTransparency = 0.55
-                    hl.OutlineTransparency = 0
-                    hl.DepthMode = State.HatThrough
-                        and Enum.HighlightDepthMode.AlwaysOnTop
-                        or Enum.HighlightDepthMode.Occluded
-                    hl.Enabled = true
-                else
-                    hl.Enabled = false
-                end
-            end
-        end
-        for c in pairs(hats) do
-            if not wanted[c] then destroyHat(c) end
-        end
-    end
-
-    function Hat.Step()
-        if State.IsDestroyed then return end
-        for _, h in pairs(hats) do
-            local head = h.head
-            if head and head.Parent then
-                local base = head.CFrame * CFrame.new(0, head.Size.Y / 2 + State.HatLift / 10, 0)
-                for _, e in ipairs(h.parts) do
-                    e.part.CFrame = base * e.cf
-                end
-            end
-        end
-    end
-
-    track(RunService.RenderStepped:Connect(function() Hat.Step() end))
-end)
-
--- ═══════════════ FPS / PING HUD ═══════════════
-local statsGui = Instance.new("ScreenGui")
-statsGui.Name = "manex_stats"
-statsGui.ResetOnSpawn = false
-statsGui.IgnoreGuiInset = true
-statsGui.DisplayOrder = 997
-
-local statsFrame = Instance.new("Frame")
-statsFrame.Size = UDim2.new(0, 178, 0, 28)
-statsFrame.Position = UDim2.new(0, 12, 0, 12)
-statsFrame.BackgroundColor3 = Theme.Bg
-statsFrame.BackgroundTransparency = 0.2
-statsFrame.BorderSizePixel = 0
-statsFrame.Active = true
-statsFrame.Visible = false
-statsFrame.Parent = statsGui
-Instance.new("UICorner", statsFrame).CornerRadius = UDim.new(0, 8)
-do
-    local st = Instance.new("UIStroke", statsFrame)
-    st.Color = Theme.Accent; st.Thickness = 1.2; st.Transparency = 0.4
-end
-
-local statsLabel = Instance.new("TextLabel")
-statsLabel.Size = UDim2.new(1, 0, 1, 0)
-statsLabel.BackgroundTransparency = 1
-statsLabel.RichText = true
-statsLabel.Text = "FPS --  |  Ping -- ms"
-statsLabel.TextColor3 = Theme.Text
-statsLabel.TextSize = 13
-statsLabel.Font = Enum.Font.GothamBold
-statsLabel.Parent = statsFrame
-
-local function setStatsVisible(v)
-    statsFrame.Visible = v and true or false
-end
-
-safe("StatsHUD", function()
-    local sDrag, sStart, sPos
-    statsFrame.InputBegan:Connect(function(input)
-        if isPointer(input) then
-            sDrag = true; sStart = input.Position; sPos = statsFrame.Position
-        end
-    end)
-    statsFrame.InputEnded:Connect(function(input)
-        if isPointer(input) then sDrag = false end
-    end)
-    track(UserInputService.InputChanged:Connect(function(input)
-        if sDrag and isMove(input) then
-            local d = input.Position - sStart
-            statsFrame.Position = UDim2.new(sPos.X.Scale, sPos.X.Offset + d.X, sPos.Y.Scale, sPos.Y.Offset + d.Y)
-        end
-    end))
-
-    local GOOD = Color3.fromRGB(90, 255, 140)
-    local MID  = Color3.fromRGB(255, 205, 80)
-    local BAD  = Color3.fromRGB(255, 80, 80)
-
-    local function readPing()
-        local ping = 0
-        pcall(function()
-            ping = StatsService.Network.ServerStatsItem["Data Ping"]:GetValue()
-        end)
-        if not ping or ping <= 0 then
-            pcall(function() ping = LocalPlayer:GetNetworkPing() * 2000 end)
-        end
-        return math.floor((ping or 0) + 0.5)
-    end
-
-    local acc, frames = 0, 0
-    track(RunService.RenderStepped:Connect(function(dt)
-        if State.IsDestroyed then return end
-        acc = acc + dt
-        frames = frames + 1
-        if acc < 0.5 then return end
-        local fps = math.floor(frames / acc + 0.5)
-        acc, frames = 0, 0
-        if not State.StatsEnabled then return end
-
-        local ping = readPing()
-        local fc = fps >= 50 and GOOD or (fps >= 30 and MID or BAD)
-        local pc = ping <= 80 and GOOD or (ping <= 150 and MID or BAD)
-        statsLabel.Text = string.format(
-            "FPS <font color='#%s'>%d</font>  |  Ping <font color='#%s'>%d</font> ms",
-            fc:ToHex(), fps, pc:ToHex(), ping
-        )
-    end))
-end)
-
--- ═══════════════ ORBIT STATE (shared by follow + dodge) ═══════════════
-local Orbit = {angle = 0, boost = 0, lastModel = nil, lastUse = 0}
-
--- ═══════════════ AUTO ATTACK ═══════════════
-local Attack = {busyUntil = 0, Tick = noop}
-safe("AutoAttack", function()
-    local WEAPON_WORDS = {
-        "sword", "blade", "katana", "knife", "dagger", "axe", "club", "mace", "hammer",
-        "spear", "lance", "scythe", "saber", "sabre", "rapier", "claymore", "machete",
-        "whip", "gun", "pistol", "rifle", "shotgun", "smg", "revolver", "bow", "crossbow",
-        "wand", "staff", "punch", "fist", "claw", "cannon", "launcher", "slingshot",
-        "pickaxe", "weapon", "bat",
-    }
-    local DMG_NAMES = {"damage", "dmg", "attack", "hit"}
-    local SCRIPT_WORDS = {"attack", "damage", "slash", "swing", "shoot", "fire", "stab", "hit"}
-
-    local scoreCache = setmetatable({}, {__mode = "k"})
-    local lastWarn = 0
-
-    local function hasAny(text, words)
-        for _, w in ipairs(words) do
-            if text:find(w, 1, true) then return true end
-        end
-        return false
-    end
-
-    local function score(tool)
-        local cached = scoreCache[tool]
-        if cached then return cached end
-        local s = 0
-        if hasAny(tool.Name:lower(), WEAPON_WORDS) then s = s + 3 end
-        for k in pairs(tool:GetAttributes()) do
-            if hasAny(k:lower(), DMG_NAMES) then s = s + 3; break end
-        end
-        local scriptHits = 0
-        for _, d in ipairs(tool:GetDescendants()) do
-            local ln = d.Name:lower()
-            if d:IsA("ValueBase") and hasAny(ln, DMG_NAMES) then
-                s = s + 3
-            elseif (d:IsA("BaseScript") or d:IsA("RemoteEvent") or d:IsA("RemoteFunction")) and hasAny(ln, SCRIPT_WORDS) then
-                if scriptHits < 2 then scriptHits = scriptHits + 1; s = s + 1 end
-            elseif d:IsA("TouchTransmitter") then
-                s = s + 2
-            end
-        end
-        scoreCache[tool] = s
         return s
     end
 
-    local function pickTool()
-        if State.AtkItem ~= "Auto" then
-            return Inv.find(State.AtkItem)
+    function HitFX.Prepare()
+        local id = resolveSoundId(State.HitSoundPreset, State.HitSoundId)
+        if id then prepare(id) end
+        if State.HitKillSound then
+            local kid = resolveSoundId(State.HitKillPreset, "")
+            if kid then prepare(kid) end
         end
-        local char = LocalPlayer.Character
-        local best, bestScore
-        for _, t in ipairs(Inv.tools()) do
-            local s = score(t)
-            if s >= 2 then
-                local total = s + ((t.Parent == char) and 100 or 0)
-                if not bestScore or total > bestScore then best, bestScore = t, total end
-            end
-        end
-        return best
+        prepare(HIT_SOUNDS.Slash)
     end
 
-    local function warnMsg(msg)
+    function HitFX.SoundStatus()
+        local id = resolveSoundId(State.HitSoundPreset, State.HitSoundId)
+        if not id then return "Sound: enter a valid Custom ID" end
+        local ok = soundOK[id]
+        if ok == nil then return "Sound: not loaded yet" end
+        if ok then return "Sound: ready" end
+        return "Sound: failed to load, falling back to Slash"
+    end
+
+    local function playId(id)
+        if soundOK[id] == false then id = HIT_SOUNDS.Slash end
+        local src = prepare(id)
+        local speed = State.HitPitch / 10
+        if State.HitPitchVar then speed = speed * (0.94 + math.random() * 0.12) end
+        local c = src:Clone()
+        c.Volume = math.clamp(State.HitVolume / 10, 0, 1)
+        c.PlaybackSpeed = math.max(speed, 0.1)
+        c.Parent = SoundService
+        c:Play()
+        Debris:AddItem(c, 4)
+    end
+
+    function HitFX.Test()
+        local id = resolveSoundId(State.HitSoundPreset, State.HitSoundId) or HIT_SOUNDS.Slash
+        playId(id)
+    end
+
+    local function flash(model)
+        local f = Instance.new("Highlight")
+        f.Adornee = model
+        f.FillColor = Color3.fromRGB(255, 255, 255)
+        f.OutlineColor = Color3.fromRGB(255, 255, 255)
+        f.FillTransparency = 0.25
+        f.OutlineTransparency = 0
+        f.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        f.Parent = fxFolder
+        TweenService:Create(f, TweenInfo.new(0.25), {FillTransparency = 1, OutlineTransparency = 1}):Play()
+        Debris:AddItem(f, 0.4)
+    end
+
+    local function burst(pos)
+        local part = Instance.new("Part")
+        part.Anchored = true
+        part.CanCollide = false
+        part.CanQuery = false
+        part.CanTouch = false
+        part.CastShadow = false
+        part.Transparency = 1
+        part.Size = Vector3.new(0.2, 0.2, 0.2)
+        part.Position = pos
+        part.Parent = particlesFolder
+        local att = Instance.new("Attachment", part)
+        local em = Instance.new("ParticleEmitter")
+        em.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+        em.Color = ColorSequence.new(paletteColor(State.HitParticleColor))
+        em.LightEmission = 1
+        em.LightInfluence = 0
+        em.Rate = 0
+        em.Lifetime = NumberRange.new(0.3, 0.6)
+        em.Speed = NumberRange.new(10, 22)
+        em.SpreadAngle = Vector2.new(180, 180)
+        em.Drag = 4
+        em.Size = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.6),
+            NumberSequenceKeypoint.new(1, 0),
+        })
+        em.Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0),
+            NumberSequenceKeypoint.new(1, 1),
+        })
+        em.Parent = att
+        em:Emit(State.HitParticleAmount)
+        Debris:AddItem(part, 1.2)
+    end
+
+    local function onHit(model, killed, pos)
         local now = os.clock()
-        if now - lastWarn < 6 then return end
-        lastWarn = now
-        Stealth.Notify("manex", msg)
-    end
-
-    local function nearestInRange()
-        local root = getRoot()
-        if not root then return nil end
-        local wantP, wantN = modeFlags(State.AtkTarget)
-        local best, bestD
-        for _, t in ipairs(collectTargets(wantP, wantN)) do
-            local h = t.model:FindFirstChildOfClass("Humanoid")
-            local r = t.model:FindFirstChild("HumanoidRootPart")
-            if h and r and h.Health > 0 then
-                local d = (r.Position - root.Position).Magnitude
-                if d <= State.AtkRange and (not bestD or d < bestD) then
-                    if not State.AtkWall or isVisible(r, t.model) then
-                        best, bestD = {model = t.model, root = r}, d
-                    end
-                end
-            end
-        end
-        return best
-    end
-
-    local acc = 0
-    function Attack.Tick(dt)
-        if not State.AtkEnabled then return end
-        acc = acc + dt
-        if acc < Stealth.JitterDuration(1 / math.max(State.AtkRate, 1)) then return end
-        acc = 0
-
-        local char, hum, root = LocalPlayer.Character, getHum(), getRoot()
-        if not (char and hum and root) or hum.Health <= 0 then return end
-
-        local target = nearestInRange()
-        if not target then return end
-
-        local tool = pickTool()
-        if not tool then
-            if State.AtkItem == "Auto" then
-                warnMsg("Auto Attack: no damage item found. Pick an item manually.")
+        if now - lastHit < State.HitCooldown / 10 then return end
+        lastHit = now
+        if State.SwordHitSound then
+            local id
+            if killed and State.HitKillSound then
+                id = resolveSoundId(State.HitKillPreset, "")
             else
-                warnMsg("Auto Attack: item '" .. State.AtkItem .. "' not found in inventory.")
+                id = resolveSoundId(State.HitSoundPreset, State.HitSoundId)
             end
-            return
+            playId(id or HIT_SOUNDS.Slash)
         end
-
-        Attack.busyUntil = os.clock() + 0.4
-        if tool.Parent ~= char then
-            hum:EquipTool(tool)
-        end
-        if tool.Parent == char then
-            if State.AtkFace and not State.FlyEnabled then
-                local flat = Vector3.new(target.root.Position.X, root.Position.Y, target.root.Position.Z)
-                if (flat - root.Position).Magnitude > 0.1 then
-                    root.CFrame = CFrame.lookAt(root.Position, flat)
-                end
-            end
-            pcall(function() tool:Activate() end)
-        end
-    end
-end)
-
--- ═══════════════ ITEM SPAM ═══════════════
-local Spam = {Tick = noop}
-safe("ItemSpam", function()
-    local acc = 0
-    function Spam.Tick(dt)
-        if not State.SpamEnabled or State.SpamItem == "" then return end
-        if os.clock() < Attack.busyUntil then return end
-        acc = acc + dt
-        if acc < Stealth.JitterDuration(1 / math.max(State.SpamRate, 1)) then return end
-        acc = 0
-
-        local char, hum = LocalPlayer.Character, getHum()
-        if not (char and hum) or hum.Health <= 0 then return end
-        local tool = Inv.find(State.SpamItem)
-        if not tool then return end
-
-        if tool.Parent == char then
-            hum:UnequipTools()
-        else
-            hum:EquipTool(tool)
-            if State.SpamUse and tool.Parent == char then
-                pcall(function() tool:Activate() end)
-            end
-        end
-    end
-end) 
-
--- ═══════════════ AUTO DODGE ═══════════════
-local Dodge = {Trigger = function() return false end}
-safe("AutoDodge", function()
-    local lastDodge = 0
-    local sideParams = RaycastParams.new()
-    sideParams.FilterType = Enum.RaycastFilterType.Exclude
-    sideParams.IgnoreWater = true
-
-    local function spotIsSafe(from, dir, dist)
-        local char = LocalPlayer.Character
-        sideParams.FilterDescendantsInstances = char and {char} or {}
-        if Workspace:Raycast(from, dir * dist, sideParams) then return false end
-        local dest = from + dir * dist
-        return Workspace:Raycast(dest, Vector3.new(0, -25, 0), sideParams) ~= nil
+        if State.HitFlash then flash(model) end
+        if State.HitParticles and pos then burst(pos) end
     end
 
-    function Dodge.Trigger(threatPos, threatVel)
-        if State.IsDestroyed or not State.DodgeEnabled then return false end
-        local now = os.clock()
-        if now - lastDodge < Stealth.JitterDuration(State.DodgeCooldown / 10) then return false end
-        local root, hum = getRoot(), getHum()
-        if not (root and hum) or hum.Health <= 0 then return false end
-
-        local dir
-        if threatVel and threatVel.Magnitude > 1 then
-            dir = Vector3.new(threatVel.X, 0, threatVel.Z)
-        else
-            dir = Vector3.new(root.Position.X - threatPos.X, 0, root.Position.Z - threatPos.Z)
-        end
-        if dir.Magnitude < 0.01 then dir = root.CFrame.LookVector end
-        dir = dir.Unit
-
-        local side = Vector3.new(-dir.Z, 0, dir.X)
-        local sign = (math.random(2) == 1) and 1 or -1
-        lastDodge = now
-
-        if now - Orbit.lastUse < 0.25 then
-            Orbit.angle = Orbit.angle + sign * math.pi / 2
-            Orbit.boost = State.DodgeDistance * 0.5
-            return true
-        end
-
-        local dist = State.DodgeDistance
-        local style = State.DodgeStyle
-
-        if style == "Hop" then
-            hum:ChangeState(Enum.HumanoidStateType.Jumping)
-            local push = side * sign * 40
-            root.AssemblyLinearVelocity = Vector3.new(push.X, 45, push.Z)
-            return true
-        end
-
-        local candidates
-        if style == "Backstep" and not threatVel then
-            candidates = {dir, side * sign, side * -sign}
-        else
-            candidates = {side * sign, side * -sign}
-            if not threatVel then candidates[#candidates + 1] = dir end
-        end
-
-        for _, c in ipairs(candidates) do
-            if spotIsSafe(root.Position, c, dist) then
-                if style == "Backstep" then
-                    local v = root.AssemblyLinearVelocity
-                    root.AssemblyLinearVelocity = Vector3.new(c.X * dist * 7, v.Y, c.Z * dist * 7)
-                else
-                    local rot = root.CFrame - root.CFrame.Position
-                    local destination = CFrame.new(root.Position + c * dist) * rot
-                    Stealth.Move(root, destination, dist)
-                end
-                return true
+    local function characterOf(inst)
+        local cur = inst
+        while cur and cur ~= Workspace do
+            if cur:IsA("Model") and cur:FindFirstChildOfClass("Humanoid") then
+                return cur
             end
+            cur = cur.Parent
         end
-
-        hum:ChangeState(Enum.HumanoidStateType.Jumping)
-        return true
+        return nil
     end
 
-    local ATTACK_WORDS = {
-        "attack", "slash", "swing", "punch", "strike", "shoot", "fire", "stab",
-        "combo", "m1", "cast", "kick", "bash", "chop", "smash", "blast", "lunge",
-    }
-    local ACTION_PRI = {
-        [Enum.AnimationPriority.Action] = true,
-        [Enum.AnimationPriority.Action2] = true,
-        [Enum.AnimationPriority.Action3] = true,
-        [Enum.AnimationPriority.Action4] = true,
-    }
+    local function onTouched(other)
+        if State.IsDestroyed or not active() or State.HitDetect == "Damage" then return end
+        if os.clock() - lastSwing > SWING_WINDOW then return end
+        local model = characterOf(other)
+        if not model or model == LocalPlayer.Character then return end
+        local h = model:FindFirstChildOfClass("Humanoid")
+        if not h or h.Health <= 0 then return end
+        onHit(model, false, other.Position)
+    end
 
-    local function isAttacking(hum)
-        local animator = hum:FindFirstChildOfClass("Animator")
-        if not animator then return false end
-        local ok, list = pcall(function() return animator:GetPlayingAnimationTracks() end)
-        if not ok then return false end
-        for _, tr in ipairs(list) do
-            local name = tr.Name
-            if tr.Animation then name = name .. " " .. tr.Animation.Name end
-            name = name:lower()
-            for _, k in ipairs(ATTACK_WORDS) do
-                if name:find(k, 1, true) then return true end
-            end
-            if ACTION_PRI[tr.Priority] and not tr.Looped and tr.Length > 0 and tr.TimePosition < tr.Length * 0.6 then
-                return true
+    local function disconnectTool()
+        for _, c in ipairs(toolConns) do c:Disconnect() end
+        toolConns = {}
+        curTool = nil
+    end
+
+    local function bindTool(tool)
+        disconnectTool()
+        curTool = tool
+        toolConns[#toolConns + 1] = tool.Activated:Connect(fireSwing)
+        for _, d in ipairs(tool:GetDescendants()) do
+            if d:IsA("BasePart") then
+                toolConns[#toolConns + 1] = d.Touched:Connect(onTouched)
             end
         end
-        return false
-    end
-
-    local function detectOn(kind)
-        local d = State.DodgeDetect
-        return d == "All" or d == kind
-    end
-
-    local projectiles = {}
-    track(Workspace.DescendantAdded:Connect(function(d)
-        if State.IsDestroyed or not State.DodgeEnabled or not detectOn("Projectiles") then return end
-        if not d:IsA("BasePart") or d.Anchored then return end
-        if d.Size.Magnitude > 12 then return end
-        local m = d:FindFirstAncestorOfClass("Model")
-        if m and (m:FindFirstChildOfClass("Humanoid") or Players:GetPlayerFromCharacter(m)) then return end
-        if #projectiles >= 150 then table.remove(projectiles, 1) end
-        projectiles[#projectiles + 1] = d
-    end))
-
-    do
-        local acc = 0
-        track(RunService.Heartbeat:Connect(function(dt)
-            if State.IsDestroyed or not State.DodgeEnabled then return end
-            acc = acc + dt
-            if acc < 0.05 then return end
-            acc = 0
-
-            local root, hum = getRoot(), getHum()
-            if not (root and hum) or hum.Health <= 0 then return end
-            local myChar = LocalPlayer.Character
-            local sens = State.DodgeSens
-
-            if detectOn("Projectiles") then
-                local lateralMax = 3 + sens * 0.7
-                for i = #projectiles, 1, -1 do
-                    local p = projectiles[i]
-                    if not p.Parent then
-                        table.remove(projectiles, i)
-                    elseif not (myChar and p:IsDescendantOf(myChar)) then
-                        local vel = p.AssemblyLinearVelocity
-                        local speed = vel.Magnitude
-                        if speed > 35 then
-                            local toMe = root.Position - p.Position
-                            local u = vel / speed
-                            local along = toMe:Dot(u)
-                            if along > 1 and along < speed * 0.6 then
-                                local lateral = (toMe - u * along).Magnitude
-                                if lateral < lateralMax then
-                                    if Dodge.Trigger(p.Position, vel) then break end
-                                end
-                            end
-                        end
-                    end
-                end
+        toolConns[#toolConns + 1] = tool.DescendantAdded:Connect(function(d)
+            if d:IsA("BasePart") then
+                toolConns[#toolConns + 1] = d.Touched:Connect(onTouched)
             end
-
-            if detectOn("Attacks") then
-                local facingMin = 0.7 - sens * 0.06
-                local wantP, wantN = modeFlags(State.DodgeTarget)
-                for _, t in ipairs(collectTargets(wantP, wantN)) do
-                    local m = t.model
-                    local r = m:FindFirstChild("HumanoidRootPart")
-                    local h = m:FindFirstChildOfClass("Humanoid")
-                    if r and h and h.Health > 0 then
-                        local offset = root.Position - r.Position
-                        local d = offset.Magnitude
-                        if d > 0.1 and d <= State.DodgeRange then
-                            if r.CFrame.LookVector:Dot(offset.Unit) > facingMin and isAttacking(h) then
-                                if Dodge.Trigger(r.Position, nil) then break end
-                            end
-                        end
-                    end
-                end
-            end
-        end))
-    end
-
-    local lastHealth
-    local function hookChar(char)
-        task.spawn(function()
-            local h = char:WaitForChild("Humanoid", 10)
-            if not h or State.IsDestroyed then return end
-            lastHealth = h.Health
-            track(h.HealthChanged:Connect(function(new)
-                if State.IsDestroyed then return end
-                if State.DodgeEnabled and detectOn("Damage") and lastHealth and new < lastHealth - 0.5 then
-                    local root = getRoot()
-                    if root then
-                        local wantP, wantN = modeFlags(State.DodgeTarget)
-                        local best, bestD
-                        for _, t in ipairs(collectTargets(wantP, wantN)) do
-                            local r = t.model:FindFirstChild("HumanoidRootPart")
-                            local th = t.model:FindFirstChildOfClass("Humanoid")
-                            if r and th and th.Health > 0 then
-                                local d = (r.Position - root.Position).Magnitude
-                                if d < 60 and (not bestD or d < bestD) then best, bestD = r, d end
-                            end
-                        end
-                        if best then Dodge.Trigger(best.Position, nil) end
-                    end
-                end
-                lastHealth = new
-            end))
         end)
     end
-    if LocalPlayer.Character then hookChar(LocalPlayer.Character) end
-    track(LocalPlayer.CharacterAdded:Connect(hookChar))
+
+    -- any tap / click outside the UI counts as a swing attempt
+    track(UserInputService.InputBegan:Connect(function(input, processed)
+        if State.IsDestroyed or processed then return end
+        if isPointer(input) and active() then lastSwing = os.clock() end
+    end))
+
+    function HitFX.Cleanup()
+        disconnectTool()
+        if swordHl then swordHl:Destroy(); swordHl = nil end
+    end
+
+    -- tool tracking + Sword ESP
+    track(RunService.Heartbeat:Connect(function()
+        if State.IsDestroyed then return end
+        local char = LocalPlayer.Character
+        local tool = char and char:FindFirstChildOfClass("Tool")
+        if tool ~= curTool then
+            if tool then bindTool(tool) else disconnectTool() end
+        end
+        if State.SwordESP and tool then
+            if not swordHl or swordHl.Parent ~= fxFolder then
+                swordHl = Instance.new("Highlight")
+                swordHl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                swordHl.Parent = fxFolder
+            end
+            local c = paletteColor(State.SwordColor)
+            swordHl.Adornee = tool
+            swordHl.FillColor = c
+            swordHl.OutlineColor = c
+            swordHl.FillTransparency = 1 - State.SwordFill / 100
+            swordHl.Enabled = true
+        elseif swordHl then
+            swordHl.Enabled = false
+        end
+    end))
+
+    -- damage-confirmed detection: an enemy's health drops shortly after your swing
+    track(RunService.Heartbeat:Connect(function(dt)
+        if State.IsDestroyed or not active() or State.HitDetect == "Touch" then return end
+        acc = acc + dt
+        if acc < 0.05 then return end
+        acc = 0
+        local me = getRoot()
+        if not me then return end
+        local now = os.clock()
+        local reach = 30 + (State.HitEnabled and State.HitSize or 0)
+        for _, t in ipairs(collectTargets(true, true)) do
+            local m = t.model
+            local h = m:FindFirstChildOfClass("Humanoid")
+            local r = m:FindFirstChild("HumanoidRootPart")
+            if h and r and (r.Position - me.Position).Magnitude <= reach then
+                local prev = hpCache[h]
+                if prev and h.Health < prev and now - lastSwing <= SWING_WINDOW then
+                    onHit(m, h.Health <= 0, r.Position)
+                end
+                hpCache[h] = h.Health
+            end
+        end
+    end))
+
+    task.spawn(function()
+        HitFX.Prepare()
+    end)
 end)
 
--- ═══════════════ MOVEMENT / MISC ═══════════════
-local Defaults = {}
-track(LocalPlayer.CharacterAdded:Connect(function() Defaults = {} end))
+-- ═══════════════ AUTO ATTACK + ITEM SPAM ═══════════════
+safe("Combat", function()
+    local nextAtk, nextSpam = 0, 0
 
-local function setSpeedEnabled(on)
-    State.SpeedEnabled = on
-    local h = getHum()
-    if not h then return end
-    if on then
-        Defaults.walk = Defaults.walk or h.WalkSpeed
-    else
-        h.WalkSpeed = Defaults.walk or 16
-        Defaults.walk = nil
+    local function findTool(name)
+        local lw = string.lower(name or "")
+        if lw == "" then return nil end
+        local char = LocalPlayer.Character
+        local function match(t)
+            return t:IsA("Tool") and string.find(string.lower(t.Name), lw, 1, true) ~= nil
+        end
+        if char then
+            for _, t in ipairs(char:GetChildren()) do
+                if match(t) then return t, true end
+            end
+        end
+        local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+        if bp then
+            for _, t in ipairs(bp:GetChildren()) do
+                if match(t) then return t, false end
+            end
+        end
+        return nil
     end
-end
 
-local function setJumpEnabled(on)
-    State.JumpEnabled = on
-    local h = getHum()
-    if not h then return end
-    if on then
-        Defaults.jump = Defaults.jump or h.JumpPower
-    else
-        h.UseJumpPower = true
-        h.JumpPower = Defaults.jump or 50
-        Defaults.jump = nil
-    end
-end
+    track(RunService.Heartbeat:Connect(function()
+        if State.IsDestroyed then return end
+        local now = os.clock()
+        local root, hum = getRoot(), getHum()
+        if not (root and hum) or hum.Health <= 0 then return end
 
-local fovSaved
-local function setFOVEnabled(on)
-    State.FOVEnabled = on
-    local cam = Workspace.CurrentCamera
-    if not cam then return end
-    if on then
-        fovSaved = fovSaved or cam.FieldOfView
-    else
-        cam.FieldOfView = fovSaved or 70
-        fovSaved = nil
-    end
-end
+        -- Auto Attack
+        if State.AtkEnabled and now >= nextAtk then
+            local wantP, wantN = modeFlags(State.AtkTarget)
+            local bestPos, bd
+            for _, t in ipairs(collectTargets(wantP, wantN)) do
+                local r = t.model:FindFirstChild("HumanoidRootPart")
+                local h = t.model:FindFirstChildOfClass("Humanoid")
+                if r and h and h.Health > 0 then
+                    local d = (r.Position - root.Position).Magnitude
+                    if d <= State.AtkRange and (not bd or d < bd) then
+                        local ok = true
+                        if State.AtkWall then
+                            ok = isVisible(t.model:FindFirstChild("Head") or r, t.model)
+                        end
+                        if ok then bestPos, bd = r.Position, d end
+                    end
+                end
+            end
+            if not bestPos then
+                nextAtk = now + 0.05
+            else
+                local char = LocalPlayer.Character
+                local tool = char and char:FindFirstChildOfClass("Tool")
+                local item = State.AtkItem
+                if item ~= "" and string.lower(item) ~= "auto" then
+                    local t, equipped = findTool(item)
+                    if t and not equipped then
+                        pcall(function() hum:EquipTool(t) end)
+                        nextAtk = now + 0.15
+                        tool = nil
+                    elseif t then
+                        tool = t
+                    end
+                end
+                if tool and tool.Parent == char then
+                    if State.AtkFace then
+                        root.CFrame = CFrame.lookAt(root.Position, Vector3.new(bestPos.X, root.Position.Y, bestPos.Z))
+                    end
+                    pcall(function() tool:Activate() end)
+                    fireSwing()
+                    nextAtk = now + Stealth.JitterDuration(1 / math.max(State.AtkRate, 1))
+                else
+                    nextAtk = now + 0.1
+                end
+            end
+        end
 
-safe("FOVSetting", function()
-    track(RunService.RenderStepped:Connect(function()
-        if State.IsDestroyed or not State.FOVEnabled then return end
-        local cam = Workspace.CurrentCamera
-        if cam then cam.FieldOfView = State.FOVValue end
+        -- Item Spam (equip / unequip)
+        if State.SpamEnabled and now >= nextSpam then
+            local t, equipped = findTool(State.SpamItem)
+            if t then
+                if equipped then
+                    if State.SpamUse then
+                        pcall(function() t:Activate() end)
+                        fireSwing()
+                    end
+                    pcall(function() hum:UnequipTools() end)
+                else
+                    pcall(function() hum:EquipTool(t) end)
+                end
+            end
+            nextSpam = now + Stealth.JitterDuration(1 / math.max(State.SpamRate, 1))
+        end
     end))
 end)
 
-local function findPlayer(query)
-    query = tostring(query or ""):lower()
-    if query == "" then return nil end
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer then
-            if p.Name:lower():find(query, 1, true) or p.DisplayName:lower():find(query, 1, true) then
-                return p
+-- ═══════════════ STAR TRAIL (GPU particles) ═══════════════
+safe("StarTrail", function()
+    local DEFAULT_TEX = "rbxasset://textures/particles/sparkles_main.dds"
+    local entries = {}
+    local listAcc, tickAcc = 10, 0
+
+    local function texId()
+        local d = tostring(State.StarTexture or ""):match("%d+")
+        if d and #d >= 3 then return "rbxassetid://" .. d end
+        return DEFAULT_TEX
+    end
+
+    local function colorSeq()
+        if State.StarColor == "Rainbow" then
+            local h = (os.clock() * 0.2) % 1
+            return ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.fromHSV(h, 0.7, 1)),
+                ColorSequenceKeypoint.new(0.5, Color3.fromHSV((h + 0.15) % 1, 0.7, 1)),
+                ColorSequenceKeypoint.new(1, Color3.fromHSV((h + 0.3) % 1, 0.7, 1)),
+            })
+        end
+        return ColorSequence.new(paletteColor(State.StarColor))
+    end
+
+    local function apply(e, halo)
+        local size = State.StarSize * 0.25
+        local baseT = State.StarTransparency / 100
+        local life = State.StarLife / 10
+        e.Texture = texId()
+        e.Color = colorSeq()
+        e.LightEmission = 1
+        e.LightInfluence = 0
+        e.LockedToPart = false
+        e.Lifetime = NumberRange.new(life * 0.7, life)
+        e.Speed = NumberRange.new(0.2, 1.5)
+        e.SpreadAngle = Vector2.new(State.StarSpread, State.StarSpread)
+        e.Acceleration = Vector3.new(0, State.StarFloat * 0.5, 0)
+        e.Drag = 1
+        e.EmissionDirection = Enum.NormalId.Top
+        e.Rotation = NumberRange.new(0, 360)
+        e.ZOffset = 0
+        if halo then
+            local t = math.min(1, baseT + 0.45)
+            e.RotSpeed = NumberRange.new(0, 0)
+            e.Size = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, size * 2.2),
+                NumberSequenceKeypoint.new(1, 0),
+            })
+            e.Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 1),
+                NumberSequenceKeypoint.new(0.1, t),
+                NumberSequenceKeypoint.new(1, 1),
+            })
+        else
+            e.RotSpeed = NumberRange.new(-120, 120)
+            e.Size = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, size * 0.5),
+                NumberSequenceKeypoint.new(0.15, size),
+                NumberSequenceKeypoint.new(1, 0),
+            })
+            e.Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 1),
+                NumberSequenceKeypoint.new(0.08, baseT),
+                NumberSequenceKeypoint.new(0.65, baseT),
+                NumberSequenceKeypoint.new(1, 1),
+            })
+        end
+    end
+
+    local function build(model)
+        local root = model:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        local old = root:FindFirstChild("manex_star_att")
+        if old then old:Destroy() end
+
+        local att = Instance.new("Attachment")
+        att.Name = "manex_star_att"
+        att.Position = Vector3.new(0, -2.4, 0)
+        att.Parent = root
+
+        local em = Instance.new("ParticleEmitter")
+        em.Name = "Stars"
+        em.Rate = 0
+        em.Enabled = false
+        apply(em, false)
+        em.Parent = att
+
+        local halo = Instance.new("ParticleEmitter")
+        halo.Name = "Halo"
+        halo.Rate = 0
+        halo.Enabled = false
+        apply(halo, true)
+        halo.Parent = att
+
+        entries[model] = {att = att, em = em, halo = halo, root = root}
+    end
+
+    local function sync()
+        local want = {}
+        for _, e in ipairs(fxModels(State.StarShow)) do want[e.model] = true end
+        for m in pairs(want) do
+            local en = entries[m]
+            if not en or not en.att.Parent then
+                entries[m] = nil
+                build(m)
             end
+        end
+        local stale = {}
+        for m in pairs(entries) do
+            if not want[m] or not m.Parent then stale[#stale + 1] = m end
+        end
+        for _, m in ipairs(stale) do
+            pcall(function() entries[m].att:Destroy() end)
+            entries[m] = nil
+        end
+    end
+
+    local function tick()
+        local seq = State.StarColor == "Rainbow" and colorSeq() or nil
+        for _, en in pairs(entries) do
+            if en.root.Parent then
+                local v = en.root.AssemblyLinearVelocity
+                local speed = Vector3.new(v.X, 0, v.Z).Magnitude
+                local moving = speed > 1.5
+                local on = State.StarEnabled and (moving or not State.StarOnlyMoving)
+                local rate = State.StarRate * math.clamp(speed / 16, 0.5, 2)
+                if not moving then rate = State.StarRate * 0.5 end
+                en.em.Enabled = on
+                en.em.Rate = rate
+                en.halo.Enabled = on and State.StarHalo
+                en.halo.Rate = rate * 0.35
+                if seq then
+                    en.em.Color = seq
+                    en.halo.Color = seq
+                end
+            end
+        end
+    end
+
+    function Stars.Refresh()
+        for _, en in pairs(entries) do
+            if en.att.Parent then
+                apply(en.em, false)
+                apply(en.halo, true)
+            end
+        end
+    end
+
+    function Stars.Force() listAcc = 10 end
+
+    function Stars.Clear()
+        local keys = {}
+        for m in pairs(entries) do keys[#keys + 1] = m end
+        for _, m in ipairs(keys) do
+            pcall(function() entries[m].att:Destroy() end)
+            entries[m] = nil
+        end
+    end
+
+    track(RunService.Heartbeat:Connect(function(dt)
+        if State.IsDestroyed or not State.StarEnabled then return end
+        listAcc = listAcc + dt
+        tickAcc = tickAcc + dt
+        if listAcc >= 0.5 then
+            listAcc = 0
+            pcall(sync)
+        end
+        if tickAcc >= 0.1 then
+            tickAcc = 0
+            tick()
+        end
+    end))
+end)
+
+-- ═══════════════ VISUAL HAT (ESP-style glow, Halo style) ═══════════════
+safe("Hat", function()
+    local hats = {}
+    local pending = false
+    local syncAcc, rbAcc, anAcc = 10, 0, 0
+
+    local DEFAULTS = {
+        ["Farmer"]    = {main = Color3.fromRGB(226, 190, 128), band = Color3.fromRGB(150, 60, 50)},
+        ["Wide Brim"] = {main = Color3.fromRGB(70, 50, 40),    band = Color3.fromRGB(200, 170, 90)},
+        ["Witch"]     = {main = Color3.fromRGB(28, 26, 38),    band = Color3.fromRGB(130, 80, 255)},
+        ["Halo"]      = {main = Color3.fromRGB(255, 236, 160), band = Color3.fromRGB(255, 255, 255)},
+    }
+
+    local function signature()
+        return table.concat({
+            State.HatStyle,
+            State.HatColor == "Rainbow" and "R" or State.HatColor,
+            tostring(State.HatScale),
+            tostring(State.HatLift),
+            tostring(State.HatGlow),
+            tostring(State.HatThrough),
+            State.HatGlowColor == "Rainbow" and "R" or State.HatGlowColor,
+        }, "|")
+    end
+
+    local function buildHat(char)
+        local head = char:FindFirstChild("Head")
+        if not (head and head:IsA("BasePart")) then return nil end
+
+        local style = State.HatStyle
+        local def = DEFAULTS[style] or DEFAULTS["Farmer"]
+        local mainC = def.main
+        if State.HatColor ~= "Default" then mainC = paletteColor(State.HatColor) end
+        local altC = mainC:Lerp(Color3.new(0, 0, 0), 0.18)
+        local trimC = def.band
+        local glowC = paletteColor(State.HatGlowColor)
+
+        local k = (math.max(head.Size.X, head.Size.Z) / 2) * (State.HatScale / 100)
+        local baseY = head.Size.Y / 2 + State.HatLift * 0.08 * k
+
+        local hm = Instance.new("Model")
+        hm.Name = "manex_hat"
+        hm.Parent = char
+        local rec = {model = hm, head = head, k = k, phase = math.random() * 6.28}
+
+        local function prep(p)
+            p.CanCollide = false
+            p.CanQuery = false
+            p.CanTouch = false
+            p.Massless = true
+            p.CastShadow = false
+            p.TopSurface = Enum.SurfaceType.Smooth
+            p.BottomSurface = Enum.SurfaceType.Smooth
+        end
+
+        local function disc(tag, h, dia, y, color, mat, oz)
+            local p = Instance.new("Part")
+            p.Name = tag
+            p.Shape = Enum.PartType.Cylinder
+            p.Size = Vector3.new(h * k, dia * k, dia * k)
+            p.Color = color
+            p.Material = mat or Enum.Material.SmoothPlastic
+            prep(p)
+            p.CFrame = head.CFrame * CFrame.new(0, baseY + y * k, (oz or 0) * k) * CFrame.Angles(0, 0, math.pi / 2)
+            p.Parent = hm
+            local w = Instance.new("WeldConstraint")
+            w.Part0 = head
+            w.Part1 = p
+            w.Parent = p
+        end
+
+        local fabric = Enum.Material.Fabric
+
+        if style == "Halo" then
+            local R, N = 1.45, 24
+            local c0 = CFrame.new(0, baseY + 1.05 * k, 0)
+            local anchorPart = Instance.new("Part")
+            anchorPart.Name = "HaloRoot"
+            anchorPart.Size = Vector3.new(0.2, 0.2, 0.2)
+            anchorPart.Transparency = 1
+            prep(anchorPart)
+            anchorPart.CFrame = head.CFrame * c0
+            anchorPart.Parent = hm
+            local weld = Instance.new("Weld")
+            weld.Part0 = head
+            weld.Part1 = anchorPart
+            weld.C0 = c0
+            weld.Parent = anchorPart
+            rec.weld = weld
+            rec.baseC0 = c0
+
+            local seg = (2 * math.pi * R / N) * 1.18
+            for i = 0, N - 1 do
+                local th = (i / N) * math.pi * 2
+                local p = Instance.new("Part")
+                p.Name = "Main"
+                p.Size = Vector3.new(seg * k, 0.16 * k, 0.2 * k)
+                p.Color = mainC
+                p.Material = Enum.Material.Neon
+                prep(p)
+                p.CFrame = anchorPart.CFrame * CFrame.new(math.cos(th) * R * k, 0, math.sin(th) * R * k) * CFrame.Angles(0, -th - math.pi / 2, 0)
+                p.Parent = hm
+                local w = Instance.new("WeldConstraint")
+                w.Part0 = anchorPart
+                w.Part1 = p
+                w.Parent = p
+            end
+        elseif style == "Witch" then
+            local R, H, N = 2.1, 2.5, 20
+            disc("Main", 0.1, R * 2, 0.05, mainC, fabric)
+            local step = H / N
+            for i = 0, N - 1 do
+                local t = i / N
+                local r = 1.25 * (1 - t) ^ 0.9 + 0.1
+                local bend = (t ^ 2.2) * 1.0
+                disc(i % 2 == 0 and "Main" or "Alt", step * 1.4, r * 2, 0.1 + i * step + step * 0.5, i % 2 == 0 and mainC or altC, fabric, bend)
+            end
+            disc("Trim", 0.3, 2.62, 0.3, trimC, fabric)
+        elseif style == "Wide Brim" then
+            local R = 2.2
+            disc("Main", 0.08, R * 2, 0.05, mainC, fabric)
+            disc("Alt", 0.08, (R - 0.18) * 2, 0.11, altC, fabric)
+            disc("Main", 1.05, 2.3, 0.12 + 0.525, mainC, fabric)
+            disc("Alt", 0.07, 1.75, 0.12 + 1.05, altC, fabric)
+            disc("Trim", 0.3, 2.42, 0.12 + 0.2, trimC, fabric)
+        else
+            local R, H, N = 2.35, 1.6, 18
+            local step = H / N
+            for i = 0, N - 1 do
+                local t = i / N
+                local r = R * (1 - t) ^ 1.25 + 0.14
+                disc(i % 2 == 0 and "Main" or "Alt", step * 1.35, r * 2, 0.04 + i * step + step * 0.5, i % 2 == 0 and mainC or altC, fabric)
+            end
+            disc("Alt", 0.22, 0.32, 0.04 + H + 0.06, altC, fabric)
+            disc("Trim", 0.07, (R + 0.2) * 2, 0.05, trimC, fabric)
+        end
+
+        if State.HatGlow then
+            local hl = Instance.new("Highlight")
+            hl.Adornee = hm
+            hl.FillColor = glowC
+            hl.OutlineColor = glowC
+            hl.FillTransparency = 0.7
+            hl.OutlineTransparency = 0
+            hl.DepthMode = State.HatThrough and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
+            hl.Parent = fxFolder
+            rec.hl = hl
+        end
+
+        return rec
+    end
+
+    local function destroyRec(rec)
+        pcall(function() rec.model:Destroy() end)
+        if rec.hl then pcall(function() rec.hl:Destroy() end) end
+    end
+
+    local function sync()
+        local want = {}
+        if State.HatEnabled then
+            for _, e in ipairs(fxModels(State.HatShow)) do want[e.model] = true end
+        end
+        local sig = signature()
+        for m in pairs(want) do
+            local rec = hats[m]
+            local head = m:FindFirstChild("Head")
+            if not rec or rec.sig ~= sig or not rec.model.Parent or rec.head ~= head then
+                if rec then destroyRec(rec); hats[m] = nil end
+                local nr = buildHat(m)
+                if nr then
+                    nr.sig = sig
+                    hats[m] = nr
+                end
+            end
+        end
+        local stale = {}
+        for m in pairs(hats) do
+            if not want[m] or not m.Parent then stale[#stale + 1] = m end
+        end
+        for _, m in ipairs(stale) do
+            destroyRec(hats[m])
+            hats[m] = nil
+        end
+    end
+
+    local function rainbowTick()
+        local mainRb = State.HatColor == "Rainbow"
+        local glowRb = State.HatGlow and State.HatGlowColor == "Rainbow"
+        if not (mainRb or glowRb) then return end
+        local c = paletteColor("Rainbow")
+        local alt = c:Lerp(Color3.new(0, 0, 0), 0.18)
+        for _, rec in pairs(hats) do
+            if mainRb then
+                for _, p in ipairs(rec.model:GetChildren()) do
+                    if p:IsA("BasePart") then
+                        if p.Name == "Main" then p.Color = c
+                        elseif p.Name == "Alt" then p.Color = alt end
+                    end
+                end
+            end
+            if glowRb and rec.hl then
+                rec.hl.FillColor = c
+                rec.hl.OutlineColor = c
+            end
+        end
+    end
+
+    local function animate()
+        local t = os.clock()
+        for _, rec in pairs(hats) do
+            if rec.weld and rec.weld.Parent then
+                local bob = math.sin(t * 2.2 + rec.phase) * 0.07 * rec.k
+                rec.weld.C0 = rec.baseC0
+                    * CFrame.new(0, bob, 0)
+                    * CFrame.Angles(math.sin(t * 1.3 + rec.phase) * 0.05, t * 0.8, math.cos(t * 1.1 + rec.phase) * 0.05)
+            end
+        end
+    end
+
+    function Hat.Request()
+        if pending then return end
+        pending = true
+        task.delay(0.12, function()
+            pending = false
+            if not State.IsDestroyed then pcall(sync) end
+        end)
+    end
+
+    function Hat.Clear()
+        local keys = {}
+        for m in pairs(hats) do keys[#keys + 1] = m end
+        for _, m in ipairs(keys) do
+            destroyRec(hats[m])
+            hats[m] = nil
+        end
+    end
+
+    track(RunService.Heartbeat:Connect(function(dt)
+        if State.IsDestroyed or not State.HatEnabled then return end
+        syncAcc = syncAcc + dt
+        rbAcc = rbAcc + dt
+        anAcc = anAcc + dt
+        if syncAcc >= 0.5 then
+            syncAcc = 0
+            pcall(sync)
+        end
+        if rbAcc >= 0.1 then
+            rbAcc = 0
+            rainbowTick()
+        end
+        if anAcc >= 0.05 then
+            anAcc = 0
+            animate()
+        end
+    end))
+end)
+
+-- ═══════════════ FPS / PING HUD ═══════════════
+safe("StatsHUD", function()
+    local statsGui = Instance.new("ScreenGui")
+    statsGui.Name = "manex_stats"
+    statsGui.ResetOnSpawn = false
+    statsGui.IgnoreGuiInset = true
+    statsGui.DisplayOrder = 996
+    mount(statsGui)
+
+    local statsFrame = Instance.new("Frame")
+    statsFrame.Size = UDim2.new(0, 150, 0, 26)
+    statsFrame.Position = UDim2.new(0, 12, 0, 12)
+    statsFrame.BackgroundColor3 = Theme.Bg
+    statsFrame.BackgroundTransparency = 0.15
+    statsFrame.BorderSizePixel = 0
+    statsFrame.Active = true
+    statsFrame.Visible = false
+    statsFrame.Parent = statsGui
+    Instance.new("UICorner", statsFrame).CornerRadius = UDim.new(0, 6)
+    local statsStroke = Instance.new("UIStroke", statsFrame)
+    statsStroke.Color = Theme.Accent
+    statsStroke.Thickness = 1
+    statsStroke.Transparency = 0.4
+
+    local statsLabel = Instance.new("TextLabel")
+    statsLabel.Size = UDim2.new(1, 0, 1, 0)
+    statsLabel.BackgroundTransparency = 1
+    statsLabel.TextColor3 = Theme.Text
+    statsLabel.TextSize = 12
+    statsLabel.Font = Enum.Font.GothamBold
+    statsLabel.Text = "FPS -- | Ping --"
+    statsLabel.Parent = statsFrame
+
+    local dragging, dragStart, startPos
+    statsFrame.InputBegan:Connect(function(input)
+        if isPointer(input) then
+            dragging = true; dragStart = input.Position; startPos = statsFrame.Position
+        end
+    end)
+    statsFrame.InputEnded:Connect(function(input)
+        if isPointer(input) then dragging = false end
+    end)
+    track(UserInputService.InputChanged:Connect(function(input)
+        if dragging and isMove(input) then
+            local delta = input.Position - dragStart
+            statsFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end))
+
+    local frames, acc = 0, 0
+    track(RunService.RenderStepped:Connect(function(dt)
+        if State.IsDestroyed then return end
+        statsFrame.Visible = State.StatsEnabled
+        if not State.StatsEnabled then return end
+        frames = frames + 1
+        acc = acc + dt
+        if acc >= 0.5 then
+            local fps = math.floor(frames / acc + 0.5)
+            frames, acc = 0, 0
+            local ping = "--"
+            pcall(function()
+                ping = tostring(math.floor(StatsService.Network.ServerStatsItem["Data Ping"]:GetValue() + 0.5)) .. "ms"
+            end)
+            statsLabel.Text = "FPS " .. fps .. " | Ping " .. ping
+        end
+    end))
+end)
+
+-- ═══════════════ FOLLOW / ORBIT ═══════════════
+local orbitAngle = 0
+
+local function findPlayerByName(q)
+    q = (q or ""):lower()
+    if q == "" then return nil end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and (p.Name:lower():sub(1, #q) == q or p.DisplayName:lower():sub(1, #q) == q) then
+            return p
         end
     end
     return nil
 end
 
-local function nearestModel(filter)
-    local root = getRoot()
-    if not root then return nil end
-    local best, bestDist
-    for _, t in ipairs(collectTargets(filter ~= "NPCs", filter ~= "Players")) do
-        local h = t.model:FindFirstChildOfClass("Humanoid")
+local function nearestRoot(mode, maxDist)
+    local me = getRoot()
+    if not me then return nil end
+    local wantP, wantN = modeFlags(mode)
+    local best, bd = nil, maxDist or math.huge
+    for _, t in ipairs(collectTargets(wantP, wantN)) do
         local r = t.model:FindFirstChild("HumanoidRootPart")
-        if h and r and h.Health > 0 then
-            local d = (r.Position - root.Position).Magnitude
-            if not bestDist or d < bestDist then best, bestDist = t.model, d end
+        local h = t.model:FindFirstChildOfClass("Humanoid")
+        if r and h and h.Health > 0 then
+            local d = (r.Position - me.Position).Magnitude
+            if d < bd then best, bd = r, d end
         end
     end
     return best
 end
 
-local function followTarget()
-    if State.FollowMode == "Name" then
-        local p = findPlayer(State.NameLoopTarget)
-        return p and p.Character
-    end
-    return nearestModel(State.FollowMode)
-end
-
-local function followModel(model, dt)
-    local root = getRoot()
-    local hum = getHum()
-    local tr = model and model:FindFirstChild("HumanoidRootPart")
-    if not (root and hum and tr) or hum.Health <= 0 then return end
-
+local function placeAround(myRoot, tr, dt)
+    local dist = State.TPFollowDist
+    local pos
     if State.OrbitEnabled then
-        local c = tr.Position
-        if Orbit.lastModel ~= model then
-            Orbit.lastModel = model
-            Orbit.angle = math.atan2(root.Position.Z - c.Z, root.Position.X - c.X)
-            Orbit.boost = 0
-        end
-        Orbit.lastUse = os.clock()
-        Orbit.angle = Orbit.angle + math.rad(State.OrbitSpeed) * dt
-        Orbit.boost = Orbit.boost * math.max(0, 1 - dt * 3)
-
-        local radius = State.TPFollowDist + Orbit.boost
-        local pos = Vector3.new(
-            c.X + math.cos(Orbit.angle) * radius,
-            c.Y + State.OrbitHeight,
-            c.Z + math.sin(Orbit.angle) * radius
-        )
-        root.CFrame = CFrame.lookAt(pos, Vector3.new(c.X, pos.Y, c.Z))
-        root.AssemblyLinearVelocity = Vector3.zero
+        orbitAngle = (orbitAngle + math.rad(State.OrbitSpeed) * dt) % (math.pi * 2)
+        pos = tr.Position + Vector3.new(math.cos(orbitAngle) * dist, State.OrbitHeight, math.sin(orbitAngle) * dist)
     else
-        Orbit.lastModel = nil
-        local pos = (tr.CFrame * CFrame.new(0, 0, State.TPFollowDist)).Position
-        root.CFrame = CFrame.lookAt(pos, tr.Position)
+        pos = (tr.CFrame * CFrame.new(0, State.OrbitHeight, dist)).Position
     end
+    local cf = CFrame.lookAt(pos, Vector3.new(tr.Position.X, pos.Y, tr.Position.Z))
+    Stealth.Move(myRoot, cf, (pos - myRoot.Position).Magnitude)
+    myRoot.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
 end
 
--- main per-frame loop
-safe("MainLoop", function()
-    local desyncAcc, fxAcc, invAcc = 0, 0, 0
+-- ═══════════════ SPEED / JUMP / CAMERA FOV ═══════════════
+local orig = {}
+local origFov
+local function restoreSpeed()
+    local h = getHum()
+    if h and orig.hum == h and orig.speed then h.WalkSpeed = orig.speed end
+    orig.speed = nil
+end
+local function restoreJump()
+    local h = getHum()
+    if h and orig.hum == h and orig.jump then h.JumpPower = orig.jump end
+    orig.jump = nil
+end
+local function restoreFov()
+    local cam = Workspace.CurrentCamera
+    if cam and origFov then cam.FieldOfView = origFov end
+    origFov = nil
+end
+
+safe("Movement", function()
+    local desyncAcc = 0
     track(RunService.Heartbeat:Connect(function(dt)
         if State.IsDestroyed then return end
+        local h, r = getHum(), getRoot()
+        if not (h and r) then return end
 
-        pcall(Light.Apply)
-        pcall(SwordFX.Update)
-        pcall(Hitbox.Update)
-        pcall(Attack.Tick, dt)
-        pcall(Spam.Tick, dt)
-        pcall(Bhop.Tick, dt)
+        if orig.hum ~= h then orig = {hum = h} end
 
-        fxAcc = fxAcc + dt
-        if fxAcc >= 0.12 then
-            fxAcc = 0
-            pcall(Star.Update)
-            pcall(Hat.Update)
+        if State.SpeedEnabled then
+            orig.speed = orig.speed or h.WalkSpeed
+            if not State.BhopEnabled then h.WalkSpeed = State.SpeedValue end
+        end
+        if State.JumpEnabled then
+            orig.jump = orig.jump or h.JumpPower
+            h.UseJumpPower = true
+            h.JumpPower = State.JumpValue
         end
 
-        invAcc = invAcc + dt
-        if invAcc >= 1 then
-            invAcc = 0
-            pcall(Inv.poll)
-        end
+        Bhop.Tick(dt)
 
-        local h = getHum()
-        if h then
-            if State.SpeedEnabled then h.WalkSpeed = State.SpeedValue end
-            if State.JumpEnabled then
-                h.UseJumpPower = true
-                h.JumpPower = State.JumpValue
-            end
-        end
-
-        local following = false
         if State.TPFollowEnabled then
-            local m = followTarget()
-            if m then
-                followModel(m, dt)
-                following = true
+            if State.FollowMode == "Name" then
+                local p = findPlayerByName(State.NameLoopTarget)
+                local tr = p and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+                if tr then placeAround(r, tr, dt) end
+            else
+                local tr = nearestRoot(State.FollowMode, State.Range)
+                if tr then placeAround(r, tr, dt) end
             end
         end
-        if not following then Orbit.lastModel = nil end
 
-        if State.AntiDesync then
+        if State.AntiDesync and not State.FlyEnabled then
             desyncAcc = desyncAcc + dt
             if desyncAcc >= 0.5 then
                 desyncAcc = 0
-                local r = getRoot()
-                if r and r.Anchored then r.Anchored = false end
-                pcall(function() sethiddenproperty(LocalPlayer, "SimulationRadius", math.huge) end)
+                if r.Anchored then r.Anchored = false end
+                if h.PlatformStand then h.PlatformStand = false end
             end
+        end
+
+        if State.LightEnabled then Light.Apply() end
+    end))
+
+    track(RunService.RenderStepped:Connect(function()
+        if State.IsDestroyed or not State.FOVEnabled then return end
+        local cam = Workspace.CurrentCamera
+        if not cam then return end
+        origFov = origFov or cam.FieldOfView
+        cam.FieldOfView = State.FOVValue
+    end))
+end)
+
+-- ═══════════════ AUTO DODGE (Slide = eased glide with per-frame wall check) ═══════════════
+safe("Dodge", function()
+    local lastDodge = -10
+    local boundHum, hpConn, lastHp
+    local slide
+    local dashDir, dashUntil, dashSpeed = nil, 0, 0
+    local handleTrack = {}
+    local cached = {}
+    local cacheAcc, scanAcc = 0, 0
+
+    local overlap = OverlapParams.new()
+    overlap.FilterType = Enum.RaycastFilterType.Exclude
+    overlap.MaxParts = 80
+    local moveRay = RaycastParams.new()
+    moveRay.FilterType = Enum.RaycastFilterType.Exclude
+    moveRay.IgnoreWater = true
+
+    local function flags()
+        local d = State.DodgeDetect
+        return d == "All" or d == "Attacks", d == "All" or d == "Projectiles", d == "All" or d == "On Hit"
+    end
+
+    local ATTACK_WORDS = {"attack", "slash", "swing", "strike", "punch", "stab", "slice", "combo",
+        "kick", "lunge", "smash", "shoot", "fire", "cast", "skill", "m1", "hit"}
+    local IGNORE_WORDS = {"idle", "walk", "run", "jump", "fall", "climb", "swim", "sit", "death",
+        "hurt", "damage", "react", "stun", "emote", "dance", "wave", "point", "cheer", "laugh", "toolnone"}
+
+    local function animThreat(m, hasTool)
+        local hum = m:FindFirstChildOfClass("Humanoid")
+        local animator = hum and hum:FindFirstChildOfClass("Animator")
+        if not animator then return false end
+        for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+            local name = string.lower((tr.Animation and tr.Animation.Name) or tr.Name or "")
+            local ignored = false
+            for _, w in ipairs(IGNORE_WORDS) do
+                if string.find(name, w, 1, true) then ignored = true; break end
+            end
+            if not ignored then
+                local nameHit = false
+                for _, w in ipairs(ATTACK_WORDS) do
+                    if string.find(name, w, 1, true) then nameHit = true; break end
+                end
+                local pv = tr.Priority.Value
+                local isAction = pv >= Enum.AnimationPriority.Action.Value and pv < Enum.AnimationPriority.Core.Value
+                if (nameHit or (isAction and hasTool)) and tr.TimePosition < math.max(0.35, tr.Length * 0.5) then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local function pickDirection(root, threatDir, pref)
+        local flat = Vector3.new(threatDir.X, 0, threatDir.Z)
+        if flat.Magnitude < 0.01 then flat = root.CFrame.LookVector end
+        flat = flat.Unit
+        local side = Vector3.new(-flat.Z, 0, flat.X)
+        if math.random() < 0.5 then side = -side end
+        local back = -flat
+
+        local cands = {}
+        if pref then cands[#cands + 1] = pref end
+        cands[#cands + 1] = side
+        cands[#cands + 1] = -side
+        cands[#cands + 1] = (back + side).Unit
+        cands[#cands + 1] = (back - side).Unit
+        cands[#cands + 1] = back
+
+        moveRay.FilterDescendantsInstances = {LocalPlayer.Character}
+        local origin = root.Position
+        for _, dir in ipairs(cands) do
+            local d = State.DodgeDistance
+            for _ = 1, 2 do
+                local hit = Workspace:Raycast(origin, dir * (d + 1.5), moveRay)
+                if not hit then
+                    local dest = origin + dir * d
+                    if State.FlyEnabled then return dir, d, dest end
+                    local floor = Workspace:Raycast(dest + Vector3.new(0, 2, 0), Vector3.new(0, -16, 0), moveRay)
+                    if floor then return dir, d, dest end
+                end
+                d = d * 0.55
+            end
+        end
+        return nil
+    end
+
+    local function doDodge(threatDir, pref, force)
+        local root = getRoot()
+        if not root then return false end
+        if slide then return false end
+        local now = os.clock()
+        local cd = State.DodgeCooldown / 10
+        if force then cd = math.min(cd, 0.08) end
+        if now - lastDodge < cd then return false end
+
+        local dir, d, dest = pickDirection(root, threatDir, pref)
+        if not dir then return false end
+
+        local style = State.DodgeStyle
+        if style == "Dash" then
+            dashDir = dir
+            dashSpeed = d / 0.12
+            dashUntil = now + 0.12
+        elseif style == "Blink" then
+            local rot = root.CFrame - root.CFrame.Position
+            root.CFrame = CFrame.new(dest) * rot
+            local v = root.AssemblyLinearVelocity
+            root.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
+        else
+            slide = {
+                from = root.Position,
+                to = Vector3.new(dest.X, root.Position.Y, dest.Z),
+                t0 = now,
+                dur = math.max(Stealth.JitterDuration(State.DodgeTime / 100), 0.06),
+            }
+        end
+        lastDodge = now
+        return true
+    end
+
+    local function stepSlide(dt, now)
+        local r = getRoot()
+        if not r then slide = nil; return end
+        local a = math.clamp((now - slide.t0) / slide.dur, 0, 1)
+        local e = 1 - (1 - a) ^ 3
+        local lerped = slide.from:Lerp(slide.to, e)
+        local cur = r.Position
+        local nextPos = Vector3.new(lerped.X, cur.Y, lerped.Z)
+        local step = nextPos - cur
+        if step.Magnitude > 0.01 then
+            moveRay.FilterDescendantsInstances = {LocalPlayer.Character}
+            local hit = Workspace:Raycast(cur, step.Unit * (step.Magnitude + 1.2), moveRay)
+            if hit then
+                slide = nil
+                local v = r.AssemblyLinearVelocity
+                r.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
+                return
+            end
+        end
+        local rot = r.CFrame - r.CFrame.Position
+        r.CFrame = CFrame.new(nextPos) * rot
+        local v = r.AssemblyLinearVelocity
+        r.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
+        if a >= 1 then slide = nil end
+    end
+
+    local function refreshCache(root)
+        cached = {}
+        local wantP, wantN = modeFlags(State.DodgeTarget)
+        local maxD = State.DodgeRange * 2.5
+        local seen = {}
+        for _, t in ipairs(collectTargets(wantP, wantN)) do
+            local m = t.model
+            local r = m:FindFirstChild("HumanoidRootPart")
+            local h = m:FindFirstChildOfClass("Humanoid")
+            if r and h and h.Health > 0 and (r.Position - root.Position).Magnitude <= maxD then
+                cached[#cached + 1] = {model = m, root = r}
+                seen[m] = true
+            end
+        end
+        local stale = {}
+        for m in pairs(handleTrack) do
+            if not seen[m] then stale[#stale + 1] = m end
+        end
+        for _, m in ipairs(stale) do handleTrack[m] = nil end
+    end
+
+    local function scanEnemies(root, now)
+        local range = State.DodgeRange
+        local sens = State.DodgeSens
+        local swingThresh = 34 - sens * 2.2
+        local rushThresh = 22 - sens * 1.2
+        for _, c in ipairs(cached) do
+            local m, er = c.model, c.root
+            if m.Parent and er.Parent then
+                local offset = er.Position - root.Position
+                local dist = offset.Magnitude
+                if dist <= range and dist > 0.1 then
+                    local dirToMe = -offset / dist
+                    local facing = er.CFrame.LookVector:Dot(dirToMe)
+                    local tool = m:FindFirstChildOfClass("Tool")
+                    local threat = false
+
+                    if facing > 0.1 and animThreat(m, tool ~= nil) then
+                        threat = true
+                    end
+
+                    if not threat and tool then
+                        local handle = tool:FindFirstChild("Handle") or tool:FindFirstChildWhichIsA("BasePart")
+                        if handle then
+                            local rec = handleTrack[m]
+                            if rec then
+                                local dtp = now - rec.t
+                                if dtp > 0.005 and dtp < 0.3 then
+                                    local hv = (handle.Position - rec.pos) / dtp
+                                    local rel = (hv - er.AssemblyLinearVelocity).Magnitude
+                                    if rel > swingThresh and facing > 0
+                                        and (handle.Position - root.Position).Magnitude <= range then
+                                        threat = true
+                                    end
+                                end
+                                rec.pos = handle.Position
+                                rec.t = now
+                            else
+                                handleTrack[m] = {pos = handle.Position, t = now}
+                            end
+                        end
+                    end
+
+                    if not threat and facing > 0.5 and dist < range * 0.7 then
+                        local closing = er.AssemblyLinearVelocity:Dot(dirToMe)
+                        if closing > rushThresh then threat = true end
+                    end
+
+                    if threat then return offset end
+                end
+            end
+        end
+        return nil
+    end
+
+    local function scanProjectiles(root)
+        local radius = State.DodgeRange * 2
+        overlap.FilterDescendantsInstances = {LocalPlayer.Character}
+        local parts = Workspace:GetPartBoundsInRadius(root.Position, radius, overlap)
+        local minSpeed = math.max(12, 40 - State.DodgeSens * 3)
+        local horizon = 0.7 + State.DodgeSens * 0.05
+        for _, p in ipairs(parts) do
+            if not p.Anchored then
+                local vel = p.AssemblyLinearVelocity
+                if vel.Magnitude > minSpeed then
+                    local owner = p:FindFirstAncestorOfClass("Model")
+                    if not (owner and owner:FindFirstChildOfClass("Humanoid")) then
+                        local rel = p.Position - root.Position
+                        local vv = vel:Dot(vel)
+                        local t = -rel:Dot(vel) / vv
+                        if t > 0 and t < horizon then
+                            local closest = rel + vel * t
+                            local hitR = 3.2 + math.max(p.Size.X, p.Size.Y, p.Size.Z) * 0.5
+                            if closest.Magnitude < hitR then
+                                local flatV = Vector3.new(vel.X, 0, vel.Z)
+                                local pref = nil
+                                if flatV.Magnitude > 0.1 then
+                                    local perp = Vector3.new(-flatV.Z, 0, flatV.X).Unit
+                                    local sgn = closest:Dot(perp) >= 0 and -1 or 1
+                                    pref = perp * sgn
+                                end
+                                return rel, pref
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
+    local function bindHealth()
+        local h = getHum()
+        if h == boundHum then return end
+        if hpConn then hpConn:Disconnect(); hpConn = nil end
+        boundHum = h
+        if not h then return end
+        lastHp = h.Health
+        hpConn = h.HealthChanged:Connect(function(newHp)
+            local dropped = lastHp and newHp < lastHp
+            lastHp = newHp
+            local _, _, onHit = flags()
+            if dropped and State.DodgeEnabled and onHit and not State.IsDestroyed then
+                local me = getRoot()
+                local tr = nearestRoot(State.DodgeTarget, State.DodgeRange * 2)
+                if me then
+                    doDodge(tr and (tr.Position - me.Position) or me.CFrame.LookVector, nil, true)
+                end
+            end
+        end)
+    end
+
+    function Dodge.Cleanup()
+        if hpConn then hpConn:Disconnect(); hpConn = nil end
+        boundHum = nil
+        dashDir = nil
+        slide = nil
+    end
+
+    track(RunService.Heartbeat:Connect(function(dt)
+        if State.IsDestroyed then return end
+        local now = os.clock()
+
+        if slide then stepSlide(dt, now) end
+
+        if dashDir then
+            if now < dashUntil then
+                local r = getRoot()
+                if r then
+                    local v = r.AssemblyLinearVelocity
+                    r.AssemblyLinearVelocity = Vector3.new(dashDir.X * dashSpeed, v.Y, dashDir.Z * dashSpeed)
+                end
+            else
+                dashDir = nil
+            end
+        end
+
+        if not State.DodgeEnabled then return end
+        bindHealth()
+        local root, hum = getRoot(), getHum()
+        if not (root and hum) or hum.Health <= 0 then return end
+
+        local attacksOn, projOn = flags()
+
+        cacheAcc = cacheAcc + dt
+        if cacheAcc >= 0.1 then
+            cacheAcc = 0
+            if attacksOn then refreshCache(root) end
+        end
+
+        scanAcc = scanAcc + dt
+        if scanAcc < 0.025 then return end
+        scanAcc = 0
+        if slide or now - lastDodge < State.DodgeCooldown / 10 then return end
+
+        if attacksOn then
+            local dirT = scanEnemies(root, now)
+            if dirT then
+                doDodge(dirT, nil, false)
+                return
+            end
+        end
+        if projOn then
+            local dirT, pref = scanProjectiles(root)
+            if dirT then doDodge(dirT, pref, false) end
         end
     end))
 end)
 
--- Protection
-safe("AntiAFK", function()
-    track(LocalPlayer.Idled:Connect(function()
-        if State.IsDestroyed or not State.AntiAFK then return end
-        pcall(function()
-            VirtualUser:CaptureController()
-            VirtualUser:ClickButton2(Vector2.new(0, 0))
-        end)
-    end))
-end)
-
-safe("AntiKick", function()
-    if hookmetamethod and getnamecallmethod and newcclosure then
-        local old
-        old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-            if State.AntiKick and not State.IsDestroyed and self == LocalPlayer then
-                if tostring(getnamecallmethod()):lower() == "kick" then return end
-            end
-            return old(self, ...)
-        end))
-    else
-        Errors[#Errors + 1] = "AntiKick: hookmetamethod not available on this executor"
-    end
-end)
-
--- ═══════════════ GUI MOUNTING ═══════════════
--- CoreGui first; some executors/games block it, so fall back to PlayerGui.
-local function mount(inst)
-    local ok = pcall(function() inst.Parent = CoreGui end)
-    if not ok or inst.Parent ~= CoreGui then
-        pcall(function() inst.Parent = LocalPlayer:WaitForChild("PlayerGui", 5) end)
-    end
-    return inst
-end
-mount(fovGui)
-mount(tracerGui)
-mount(statsGui)
-mount(espFolder)
-mount(fxFolder)
-mount(hatFolder)
-mount(particlesFolder)
-
--- ═══════════════ SHUTDOWN ═══════════════
-local uiRef = {}
-local function Shutdown()
-    if State.IsDestroyed then return end
-    State.IsDestroyed = true
-    pcall(Fly.Set, false)
-    pcall(function() RunService:UnbindFromRenderStep("manex_aim") end)
-    for _, c in ipairs(rtConns) do pcall(function() c:Disconnect() end) end
-    pcall(Hitbox.RestoreAll)
-    pcall(SwordFX.Cleanup)
-    pcall(Star.DestroyAll)
-    pcall(Hat.DestroyAll)
-    pcall(Light.RestoreAll)
-    local h = getHum()
-    if h then
-        if Defaults.walk then h.WalkSpeed = Defaults.walk end
-        if Defaults.jump then h.JumpPower = Defaults.jump end
-    end
-    local cam = Workspace.CurrentCamera
-    if cam and fovSaved then cam.FieldOfView = fovSaved end
-    pcall(function() espFolder:Destroy() end)
-    pcall(function() fxFolder:Destroy() end)
-    pcall(function() hatFolder:Destroy() end)
-    pcall(function() particlesFolder:Destroy() end)
-    pcall(function() tracerGui:Destroy() end)
-    pcall(function() statsGui:Destroy() end)
-    pcall(function() fovGui:Destroy() end)
-    if uiRef.gui then pcall(function() uiRef.gui:Destroy() end) end
-end
-
--- ═══════════════ UI BUILDER (guaranteed to show something) ═══════════════
-local uiBuilt = safe("UI", function()
+-- ═══════════════ UI BUILDER (collapsible cards, search, status dots) ═══════════════
+local success, err = pcall(function()
     local ScreenGui = Instance.new("ScreenGui")
-    ScreenGui.Name = "manex_premium_043"
+    ScreenGui.Name = "manex_premium_042"
     ScreenGui.ResetOnSpawn = false
     ScreenGui.IgnoreGuiInset = true
     ScreenGui.DisplayOrder = 999
     mount(ScreenGui)
-    uiRef.gui = ScreenGui
 
     local Main = Instance.new("Frame")
     Main.AnchorPoint = Vector2.new(0.5, 0.5)
-    Main.Size = UDim2.new(0, 880, 0, 500)
+    Main.Size = UDim2.new(0, 860, 0, 480)
     Main.Position = UDim2.new(0.5, 0, 0.5, 0)
     Main.BackgroundColor3 = Theme.Bg
     Main.BorderSizePixel = 0
@@ -2110,7 +2494,7 @@ local uiBuilt = safe("UI", function()
         if maximized then
             w, h = vp.X - 24, vp.Y - 24
         else
-            w, h = math.min(880, vp.X - 40), math.min(500, vp.Y - 40)
+            w, h = math.min(860, vp.X - 40), math.min(480, vp.Y - 40)
         end
         Main.Size = UDim2.new(0, math.max(w, 320), 0, math.max(h, 240))
         Main.Position = UDim2.new(0.5, 0, 0.5, 0)
@@ -2126,12 +2510,9 @@ local uiBuilt = safe("UI", function()
     local headerFix = Instance.new("Frame", Header)
     headerFix.Size = UDim2.new(1, 0, 0, 20); headerFix.Position = UDim2.new(0, 0, 1, -20)
     headerFix.BackgroundColor3 = Theme.Panel; headerFix.BorderSizePixel = 0
-
     local headerLine = Instance.new("Frame", Header)
-    headerLine.Size = UDim2.new(1, 0, 0, 2)
-    headerLine.Position = UDim2.new(0, 0, 1, -2)
-    headerLine.BackgroundColor3 = Theme.Accent
-    headerLine.BorderSizePixel = 0
+    headerLine.Size = UDim2.new(1, 0, 0, 2); headerLine.Position = UDim2.new(0, 0, 1, -2)
+    headerLine.BackgroundColor3 = Theme.Accent; headerLine.BorderSizePixel = 0
     headerLine.BackgroundTransparency = 0.3
 
     local Title = Instance.new("TextLabel")
@@ -2160,7 +2541,6 @@ local uiBuilt = safe("UI", function()
         Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
         return b
     end
-
     local MaxBtn = headerButton("[]", -105, Theme.Item, Theme.Text, 13)
     local CloseBtn = headerButton("-", -70, Theme.Item, Theme.Text, 18)
     local DestroyBtn = headerButton("X", -35, Color3.fromRGB(220, 60, 60), Color3.fromRGB(255, 255, 255), 14)
@@ -2169,8 +2549,8 @@ local uiBuilt = safe("UI", function()
         maximized = not maximized
         applySize()
     end)
-    DestroyBtn.MouseButton1Click:Connect(Shutdown)
 
+    -- Floating minimize square (48x48)
     local FloatingIcon = Instance.new("TextButton")
     FloatingIcon.Name = "MinimizeBtn"
     FloatingIcon.Size = UDim2.new(0, 48, 0, 48)
@@ -2186,25 +2566,20 @@ local uiBuilt = safe("UI", function()
     FloatingIcon.Visible = false
     FloatingIcon.Parent = ScreenGui
     Instance.new("UICorner", FloatingIcon).CornerRadius = UDim.new(0, 8)
-
     local iconStroke = Instance.new("UIStroke", FloatingIcon)
     iconStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-    iconStroke.Color = Theme.Accent
-    iconStroke.Thickness = 2
-
+    iconStroke.Color = Theme.Accent; iconStroke.Thickness = 2
     local iconGlow = Instance.new("UIStroke", FloatingIcon)
     iconGlow.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-    iconGlow.Color = Theme.Accent
-    iconGlow.Thickness = 4
-    iconGlow.Transparency = 0.7
+    iconGlow.Color = Theme.Accent; iconGlow.Thickness = 4; iconGlow.Transparency = 0.7
 
     local function setMinimized(min)
         State.IsMinimized = min
         Main.Visible = not min
         FloatingIcon.Visible = min
-        end
+    end
 
-        local iconDragging, iconDragStart, iconStartPos, iconMoved = false, nil, nil, 0
+    local iconDragging, iconDragStart, iconStartPos, iconMoved = false, nil, nil, 0
     FloatingIcon.InputBegan:Connect(function(input)
         if isPointer(input) then
             iconDragging = true; iconMoved = 0
@@ -2226,14 +2601,12 @@ local uiBuilt = safe("UI", function()
     end))
 
     CloseBtn.MouseButton1Click:Connect(function() setMinimized(true) end)
-
     track(UserInputService.InputBegan:Connect(function(input, processed)
         if processed or State.IsDestroyed then return end
-        if input.KeyCode == Enum.KeyCode.RightControl then
-            setMinimized(not State.IsMinimized)
-        end
+        if input.KeyCode == Enum.KeyCode.RightControl then setMinimized(not State.IsMinimized) end
     end))
 
+    -- Drag main window
     local dragging, dragStart, startPos
     Header.InputBegan:Connect(function(input)
         if isPointer(input) then
@@ -2250,8 +2623,9 @@ local uiBuilt = safe("UI", function()
         end
     end))
 
+    -- Sidebar
     local Sidebar = Instance.new("Frame")
-    Sidebar.Size = UDim2.new(0, 170, 1, -50)
+    Sidebar.Size = UDim2.new(0, 160, 1, -50)
     Sidebar.Position = UDim2.new(0, 0, 0, 50)
     Sidebar.BackgroundColor3 = Theme.Panel
     Sidebar.BorderSizePixel = 0
@@ -2262,43 +2636,74 @@ local uiBuilt = safe("UI", function()
     sideLayout.VerticalAlignment = Enum.VerticalAlignment.Top
     sideLayout.SortOrder = Enum.SortOrder.LayoutOrder
     local sidePad = Instance.new("UIPadding", Sidebar)
-    sidePad.PaddingTop = UDim.new(0, 12)
+    sidePad.PaddingTop = UDim.new(0, 10)
 
-    local cardRegistry = {}
     local SearchBox = Instance.new("TextBox")
     SearchBox.LayoutOrder = 0
     SearchBox.Size = UDim2.new(1, -20, 0, 30)
     SearchBox.BackgroundColor3 = Theme.Item
     SearchBox.TextColor3 = Theme.Text
-    SearchBox.PlaceholderText = "Search modules..."
+    SearchBox.PlaceholderText = "Search features..."
     SearchBox.PlaceholderColor3 = Theme.TextDim
     SearchBox.Text = ""
     SearchBox.TextSize = 12
     SearchBox.Font = Enum.Font.Gotham
-    SearchBox.BorderSizePixel = 0
     SearchBox.ClearTextOnFocus = false
+    SearchBox.BorderSizePixel = 0
     SearchBox.Parent = Sidebar
     Instance.new("UICorner", SearchBox).CornerRadius = UDim.new(0, 6)
 
-    SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
-        local q = SearchBox.Text:lower()
-        for _, entry in ipairs(cardRegistry) do
-            entry.card.Visible = (q == "" or entry.text:find(q, 1, true) ~= nil)
-        end
-    end)
-
     local ContentArea = Instance.new("Frame")
-    ContentArea.Size = UDim2.new(1, -180, 1, -65)
-    ContentArea.Position = UDim2.new(0, 175, 0, 55)
+    ContentArea.Size = UDim2.new(1, -170, 1, -65)
+    ContentArea.Position = UDim2.new(0, 165, 0, 55)
     ContentArea.BackgroundTransparency = 1
     ContentArea.Parent = Main
 
-    local tabOrder = 0
+    -- LayoutOrder helper (items keep the order they were added in)
+    local orderCounter = setmetatable({}, {__mode = "k"})
+    local function place(parent, obj)
+        orderCounter[parent] = (orderCounter[parent] or 0) + 1
+        obj.LayoutOrder = orderCounter[parent]
+        obj.Parent = parent
+        return obj
+    end
+
+    local function makePageScroll(parentFrame)
+        local sc = Instance.new("ScrollingFrame")
+        sc.Size = UDim2.new(1, 0, 1, 0)
+        sc.BackgroundTransparency = 1
+        sc.BorderSizePixel = 0
+        sc.ScrollBarThickness = 3
+        sc.ScrollBarImageColor3 = Theme.Accent
+        sc.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        sc.CanvasSize = UDim2.new(0, 0, 0, 0)
+        sc.Parent = parentFrame
+        local pl = Instance.new("UIListLayout", sc)
+        pl.Padding = UDim.new(0, 10)
+        pl.SortOrder = Enum.SortOrder.LayoutOrder
+        local pp = Instance.new("UIPadding", sc)
+        pp.PaddingRight = UDim.new(0, 10)
+        pp.PaddingBottom = UDim.new(0, 12)
+        return sc
+    end
+
+    -- Tabs
+    local tabs = {}
+    local activeTab = 1
+    local function showTab(i)
+        activeTab = i
+        for idx, t in ipairs(tabs) do
+            local on = idx == i
+            t.page.Visible = on
+            t.btn.TextColor3 = on and Theme.Text or Theme.TextDim
+            t.ind.Visible = on
+        end
+    end
+
     local function CreateTab(name, iconText)
-        tabOrder = tabOrder + 1
         local tabBtn = Instance.new("TextButton")
-        tabBtn.LayoutOrder = tabOrder
-        tabBtn.Size = UDim2.new(1, -20, 0, 40)
+        tabBtn.LayoutOrder = #tabs + 1
+        tabBtn.Size = UDim2.new(1, -20, 0, 36)
         tabBtn.BackgroundColor3 = Theme.Item
         tabBtn.Text = "  " .. iconText .. "   " .. name
         tabBtn.TextColor3 = Theme.TextDim
@@ -2309,98 +2714,72 @@ local uiBuilt = safe("UI", function()
         tabBtn.Parent = Sidebar
         Instance.new("UICorner", tabBtn).CornerRadius = UDim.new(0, 6)
 
-        local activeIndicator = Instance.new("Frame", tabBtn)
-        activeIndicator.Size = UDim2.new(0, 3, 0, 20)
-        activeIndicator.Position = UDim2.new(0, 0, 0.5, -10)
-        activeIndicator.BackgroundColor3 = Theme.Accent
-        activeIndicator.BorderSizePixel = 0
-        activeIndicator.Visible = false
-        Instance.new("UICorner", activeIndicator).CornerRadius = UDim.new(1, 0)
+        local ind = Instance.new("Frame", tabBtn)
+        ind.Size = UDim2.new(0, 3, 0, 18)
+        ind.Position = UDim2.new(0, 0, 0.5, -9)
+        ind.BackgroundColor3 = Theme.Accent
+        ind.BorderSizePixel = 0
+        ind.Visible = false
+        Instance.new("UICorner", ind).CornerRadius = UDim.new(1, 0)
 
         local page = Instance.new("Frame")
         page.Size = UDim2.new(1, 0, 1, 0)
         page.BackgroundTransparency = 1
         page.Visible = false
         page.Parent = ContentArea
+        local scroll = makePageScroll(page)
 
-        local pageScroll = Instance.new("ScrollingFrame")
-        pageScroll.Size = UDim2.new(1, 0, 1, 0)
-        pageScroll.BackgroundTransparency = 1
-        pageScroll.BorderSizePixel = 0
-        pageScroll.ScrollBarThickness = 3
-        pageScroll.ScrollBarImageColor3 = Theme.Accent
-        pageScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-        pageScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-        pageScroll.Parent = page
-
-        local pageList = Instance.new("UIListLayout", pageScroll)
-        pageList.Padding = UDim.new(0, 8)
-        pageList.SortOrder = Enum.SortOrder.LayoutOrder
-        local pagePad = Instance.new("UIPadding", pageScroll)
-        pagePad.PaddingRight = UDim.new(0, 10)
-        pagePad.PaddingBottom = UDim.new(0, 10)
-
+        tabs[#tabs + 1] = {page = page, btn = tabBtn, ind = ind}
+        local idx = #tabs
         tabBtn.MouseButton1Click:Connect(function()
-            for _, p in pairs(ContentArea:GetChildren()) do
-                if p:IsA("Frame") then p.Visible = false end
-            end
-            for _, b in pairs(Sidebar:GetChildren()) do
-                if b:IsA("TextButton") and b ~= SearchBox then
-                    b.BackgroundColor3 = Theme.Item
-                    b.TextColor3 = Theme.TextDim
-                    local ind = b:FindFirstChildOfClass("Frame")
-                    if ind then ind.Visible = false end
-                end
-            end
-            page.Visible = true
-            tabBtn.TextColor3 = Theme.Text
-            activeIndicator.Visible = true
+            if SearchBox.Text ~= "" then SearchBox.Text = "" end
+            showTab(idx)
         end)
-        return pageScroll
+        return scroll
     end
 
-    local combatPage  = CreateTab("Combat", "⚔")
-    local visualPage  = CreateTab("Visuals", "👁")
-    local itemsPage   = CreateTab("Items", "🎒")
-    local movePage    = CreateTab("Movement", "⚡")
+    local combatPage = CreateTab("Combat", "⚔")
+    local visualPage = CreateTab("Visuals", "👁")
+    local movePage = CreateTab("Movement", "⚡")
+    local fxPage = CreateTab("Effects", "✨")
     local protectPage = CreateTab("Protection", "🛡")
-
-    combatPage.Parent.Visible = true
-    for _, b in ipairs(Sidebar:GetChildren()) do
-        if b:IsA("TextButton") and b ~= SearchBox then
-            b.TextColor3 = Theme.Text
-            local ind = b:FindFirstChildOfClass("Frame")
-            if ind then ind.Visible = true end
-            break
-        end
-    end
 
     local Footer = Instance.new("TextLabel")
     Footer.LayoutOrder = 100
-    Footer.Size = UDim2.new(1, -20, 0, 20)
+    Footer.Size = UDim2.new(1, -20, 0, 18)
     Footer.BackgroundTransparency = 1
-    Footer.Text = "manex 0.43  |  RightCtrl = hide"
+    Footer.Text = "manex 0.42  |  RightCtrl = hide"
     Footer.TextColor3 = Theme.TextDim
     Footer.TextSize = 10
     Footer.Font = Enum.Font.Gotham
     Footer.Parent = Sidebar
 
-    local function nextOrder(p)
-        local n = (p:GetAttribute("n") or 0) + 1
-        p:SetAttribute("n", n)
-        return n
-    end
+    -- Search results page
+    local resultsPage = Instance.new("Frame")
+    resultsPage.Size = UDim2.new(1, 0, 1, 0)
+    resultsPage.BackgroundTransparency = 1
+    resultsPage.Visible = false
+    resultsPage.Parent = ContentArea
+    local resultsScroll = makePageScroll(resultsPage)
+    local noResults = Instance.new("TextLabel")
+    noResults.LayoutOrder = 9999
+    noResults.Size = UDim2.new(1, 0, 0, 24)
+    noResults.BackgroundTransparency = 1
+    noResults.Text = "No matching feature"
+    noResults.TextColor3 = Theme.TextDim
+    noResults.TextSize = 12
+    noResults.Font = Enum.Font.Gotham
+    noResults.Visible = false
+    noResults.Parent = resultsScroll
 
-    local function G(k) return function() return State[k] end end
-    local function S(k) return function(v) State[k] = v end end
-
-    local function makeSwitch(parent, default, cb, wide)
+    -- ===== Components =====
+    local function makeSwitch(parentFrame, xOffset, default, cb)
         local bg = Instance.new("Frame")
         bg.Size = UDim2.new(0, 40, 0, 22)
-        bg.Position = UDim2.new(1, -40, 0.5, -11)
+        bg.Position = UDim2.new(1, xOffset, 0.5, -11)
         bg.BackgroundColor3 = default and Theme.ToggleOn or Theme.ToggleOff
         bg.BorderSizePixel = 0
-        bg.Parent = parent
+        bg.Parent = parentFrame
         Instance.new("UICorner", bg).CornerRadius = UDim.new(1, 0)
 
         local dot = Instance.new("Frame")
@@ -2415,7 +2794,7 @@ local uiBuilt = safe("UI", function()
         btn.Size = UDim2.new(1, 0, 1, 0)
         btn.BackgroundTransparency = 1
         btn.Text = ""
-        btn.Parent = wide and parent or bg
+        btn.Parent = bg
 
         local state = default
         btn.MouseButton1Click:Connect(function()
@@ -2430,10 +2809,8 @@ local uiBuilt = safe("UI", function()
 
     local function addToggle(parent, text, default, cb)
         local holder = Instance.new("Frame")
-        holder.LayoutOrder = nextOrder(parent)
         holder.Size = UDim2.new(1, 0, 0, 28)
         holder.BackgroundTransparency = 1
-        holder.Parent = parent
         local lbl = Instance.new("TextLabel")
         lbl.Size = UDim2.new(1, -50, 1, 0)
         lbl.BackgroundTransparency = 1
@@ -2443,15 +2820,15 @@ local uiBuilt = safe("UI", function()
         lbl.Font = Enum.Font.Gotham
         lbl.TextXAlignment = Enum.TextXAlignment.Left
         lbl.Parent = holder
-        makeSwitch(holder, default, cb, true)
+        makeSwitch(holder, -40, default, cb)
+        place(parent, holder)
     end
 
     local function addSlider(parent, text, min, max, def, cb)
         local holder = Instance.new("Frame")
-        holder.LayoutOrder = nextOrder(parent)
         holder.Size = UDim2.new(1, 0, 0, 46)
         holder.BackgroundTransparency = 1
-        holder.Parent = parent
+
         local lbl = Instance.new("TextLabel")
         lbl.Size = UDim2.new(1, -50, 0, 18)
         lbl.BackgroundTransparency = 1
@@ -2488,7 +2865,9 @@ local uiBuilt = safe("UI", function()
         trk.Parent = hit
         Instance.new("UICorner", trk).CornerRadius = UDim.new(1, 0)
 
+        local frac = math.clamp((def - min) / (max - min), 0, 1)
         local fill = Instance.new("Frame")
+        fill.Size = UDim2.new(frac, 0, 1, 0)
         fill.BackgroundColor3 = Theme.Accent
         fill.BorderSizePixel = 0
         fill.Parent = trk
@@ -2496,18 +2875,11 @@ local uiBuilt = safe("UI", function()
 
         local knob = Instance.new("Frame")
         knob.Size = UDim2.new(0, 16, 0, 16)
+        knob.Position = UDim2.new(frac, -8, 0.5, -8)
         knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
         knob.BorderSizePixel = 0
         knob.Parent = trk
         Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
-
-        local function setVisual(v)
-            local f = math.clamp((v - min) / (max - min), 0, 1)
-            val.Text = tostring(v)
-            fill.Size = UDim2.new(f, 0, 1, 0)
-            knob.Position = UDim2.new(f, -8, 0.5, -8)
-        end
-        setVisual(def)
 
         local sliding = false
         local function updateFromX(x)
@@ -2516,7 +2888,9 @@ local uiBuilt = safe("UI", function()
             if size <= 0 then return end
             local f = math.clamp((x - abs) / size, 0, 1)
             local v = math.floor(min + (max - min) * f + 0.5)
-            setVisual(v)
+            val.Text = tostring(v)
+            fill.Size = UDim2.new(f, 0, 1, 0)
+            knob.Position = UDim2.new(f, -8, 0.5, -8)
             if cb then cb(v) end
         end
         hit.InputBegan:Connect(function(i)
@@ -2528,31 +2902,69 @@ local uiBuilt = safe("UI", function()
         track(UserInputService.InputEnded:Connect(function(i)
             if isPointer(i) then sliding = false end
         end))
+        place(parent, holder)
     end
 
-    local function addTextBox(parent, placeholder, cb)
+    local function addTextBox(parent, placeholder, default, cb)
         local txt = Instance.new("TextBox")
-        txt.LayoutOrder = nextOrder(parent)
         txt.Size = UDim2.new(1, 0, 0, 32)
         txt.BackgroundColor3 = Theme.Item
         txt.TextColor3 = Theme.Text
         txt.PlaceholderText = placeholder
         txt.PlaceholderColor3 = Theme.TextDim
-        txt.Text = ""
+        txt.Text = default
         txt.TextSize = 13
         txt.Font = Enum.Font.Gotham
         txt.BorderSizePixel = 0
         txt.ClearTextOnFocus = false
-        txt.Parent = parent
         Instance.new("UICorner", txt).CornerRadius = UDim.new(0, 6)
         txt.FocusLost:Connect(function()
             if cb then cb(txt.Text) end
         end)
+        place(parent, txt)
+    end
+
+    local function addCycle(parent, text, options, startValue, cb)
+        local index = 1
+        for i, o in ipairs(options) do
+            if o == startValue then index = i end
+        end
+        local holder = Instance.new("Frame")
+        holder.Size = UDim2.new(1, 0, 0, 28)
+        holder.BackgroundTransparency = 1
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -110, 1, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = text
+        lbl.TextColor3 = Theme.Text
+        lbl.TextSize = 13
+        lbl.Font = Enum.Font.Gotham
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = holder
+
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(0, 100, 0, 22)
+        b.Position = UDim2.new(1, -100, 0.5, -11)
+        b.BackgroundColor3 = Theme.Item
+        b.Text = options[index]
+        b.TextColor3 = Theme.Text
+        b.TextSize = 12
+        b.Font = Enum.Font.GothamBold
+        b.BorderSizePixel = 0
+        b.Parent = holder
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
+
+        b.MouseButton1Click:Connect(function()
+            index = index % #options + 1
+            b.Text = options[index]
+            if cb then cb(options[index]) end
+        end)
+        place(parent, holder)
     end
 
     local function addButton(parent, text, cb)
         local b = Instance.new("TextButton")
-        b.LayoutOrder = nextOrder(parent)
         b.Size = UDim2.new(1, 0, 0, 32)
         b.BackgroundColor3 = Theme.Item
         b.Text = text
@@ -2560,383 +2972,483 @@ local uiBuilt = safe("UI", function()
         b.TextSize = 13
         b.Font = Enum.Font.GothamBold
         b.BorderSizePixel = 0
-        b.Parent = parent
         Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-        b.MouseButton1Click:Connect(function() if cb then cb(b) end end)
-        return b
+        b.MouseButton1Click:Connect(function() if cb then cb() end end)
+        place(parent, b)
     end
 
-    local function addCycle(parent, label, options, get, set)
-        addButton(parent, label .. ": " .. tostring(get()), function(b)
-            local idx = table.find(options, get()) or 0
-            set(options[idx % #options + 1])
-            b.Text = label .. ": " .. tostring(get())
-        end)
+    -- live status line (updated 3x per second, grows for multi-line text)
+    local statusList = {}
+    local function addStatus(parent, fn)
+        local l = Instance.new("TextLabel")
+        l.Size = UDim2.new(1, 0, 0, 18)
+        l.AutomaticSize = Enum.AutomaticSize.Y
+        l.BackgroundTransparency = 1
+        l.TextColor3 = Theme.TextDim
+        l.TextSize = 11
+        l.Font = Enum.Font.Gotham
+        l.TextXAlignment = Enum.TextXAlignment.Left
+        l.TextYAlignment = Enum.TextYAlignment.Top
+        l.TextWrapped = true
+        l.Text = ""
+        place(parent, l)
+        statusList[#statusList + 1] = {label = l, fn = fn}
     end
+    task.spawn(function()
+        while not State.IsDestroyed do
+            for _, s in ipairs(statusList) do
+                pcall(function() s.label.Text = s.fn() end)
+            end
+            task.wait(0.3)
+        end
+    end)
 
-    local function addNote(parent, text)
-        local t = Instance.new("TextLabel")
-        t.LayoutOrder = nextOrder(parent)
-        t.Size = UDim2.new(1, 0, 0, 30)
-        t.BackgroundTransparency = 1
-        t.Text = text
-        t.TextColor3 = Theme.TextDim
-        t.TextSize = 11
-        t.TextWrapped = true
-        t.Font = Enum.Font.Gotham
-        t.TextXAlignment = Enum.TextXAlignment.Left
-        t.TextYAlignment = Enum.TextYAlignment.Top
-        t.Parent = parent
-    end
-
-    local function addCard(parent, title, get, set, open)
+  -- Collapsible feature card with status dot + search registry
+    local registry = {}
+    local function addFeature(parent, title, default, cb, open)
         local card = Instance.new("Frame")
-        card.LayoutOrder = nextOrder(parent)
         card.Size = UDim2.new(1, 0, 0, 0)
         card.AutomaticSize = Enum.AutomaticSize.Y
         card.BackgroundColor3 = Theme.Panel
         card.BorderSizePixel = 0
-        card.Parent = parent
         Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
+        local cardStroke = Instance.new("UIStroke", card)
+        cardStroke.Color = Theme.Item
+        cardStroke.Thickness = 1
         local cl = Instance.new("UIListLayout", card)
-        cl.Padding = UDim.new(0, 4)
         cl.SortOrder = Enum.SortOrder.LayoutOrder
-        local cp = Instance.new("UIPadding", card)
-        cp.PaddingTop = UDim.new(0, 4); cp.PaddingBottom = UDim.new(0, 8)
-        cp.PaddingLeft = UDim.new(0, 10); cp.PaddingRight = UDim.new(0, 10)
-
-        cardRegistry[#cardRegistry + 1] = {card = card, text = title:lower()}
+        cl.HorizontalAlignment = Enum.HorizontalAlignment.Center
+        cl.Padding = UDim.new(0, 4)
 
         local head = Instance.new("Frame")
-        head.LayoutOrder = 1
-        head.Size = UDim2.new(1, 0, 0, 32)
+        head.LayoutOrder = 0
+        head.Size = UDim2.new(1, 0, 0, 38)
         head.BackgroundTransparency = 1
         head.Parent = card
 
-        local dot
-        if get then
-            dot = Instance.new("Frame")
-            dot.Size = UDim2.new(0, 8, 0, 8)
-            dot.Position = UDim2.new(0, 0, 0.5, -4)
-            dot.BackgroundColor3 = get() and Theme.Accent or Theme.TextDim
-            dot.BorderSizePixel = 0
-            Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
-            dot.Parent = head
-            end
+        local hasBody = open ~= nil
+        local isOpen = open == true
 
-            local titleBtn = Instance.new("TextButton")
-        titleBtn.Position = UDim2.new(0, dot and 16 or 0, 0, 0)
-        titleBtn.Size = UDim2.new(1, (get and -68 or -16) - (dot and 16 or 0), 1, 0)
+        local dotView
+        if default ~= nil then
+            dotView = Instance.new("Frame")
+            dotView.Size = UDim2.new(0, 8, 0, 8)
+            dotView.Position = UDim2.new(0, 10, 0.5, -4)
+            dotView.BackgroundColor3 = default and Color3.fromRGB(90, 255, 140) or Color3.fromRGB(70, 70, 85)
+            dotView.BorderSizePixel = 0
+            dotView.Parent = head
+            Instance.new("UICorner", dotView).CornerRadius = UDim.new(1, 0)
+        end
+
+        local titleBtn = Instance.new("TextButton")
+        titleBtn.Size = UDim2.new(1, default ~= nil and -60 or 0, 1, 0)
         titleBtn.BackgroundTransparency = 1
         titleBtn.TextColor3 = Theme.Text
         titleBtn.TextSize = 13
         titleBtn.Font = Enum.Font.GothamBold
         titleBtn.TextXAlignment = Enum.TextXAlignment.Left
+        titleBtn.AutoButtonColor = false
         titleBtn.Parent = head
 
-        local body = Instance.new("Frame")
-        body.LayoutOrder = 2
-        body.Size = UDim2.new(1, 0, 0, 0)
-        body.AutomaticSize = Enum.AutomaticSize.Y
-        body.BackgroundTransparency = 1
-        body.Visible = open and true or false
-        body.Parent = card
-        local bl = Instance.new("UIListLayout", body)
-        bl.Padding = UDim.new(0, 8)
-        bl.SortOrder = Enum.SortOrder.LayoutOrder
-
-        local function refresh()
-            titleBtn.Text = (body.Visible and "-  " or "+  ") .. title
+        local function refreshTitle()
+            local mark = hasBody and (isOpen and "v  " or ">  ") or "    "
+            titleBtn.Text = (dotView and "      " or "  ") .. mark .. title
         end
-        refresh()
-        titleBtn.MouseButton1Click:Connect(function()
-            body.Visible = not body.Visible
-            refresh()
-        end)
+        refreshTitle()
 
-        if get then
-            local wrappedSet = function(v)
-                dot.BackgroundColor3 = v and Theme.Accent or Theme.TextDim
-                set(v)
-            end
-            makeSwitch(head, get(), wrappedSet, false)
+        if default ~= nil then
+            makeSwitch(head, -52, default, function(s)
+                dotView.BackgroundColor3 = s and Color3.fromRGB(90, 255, 140) or Color3.fromRGB(70, 70, 85)
+                if cb then cb(s) end
+            end)
         end
+
+        local body
+        if hasBody then
+            body = Instance.new("Frame")
+            body.LayoutOrder = 1
+            body.Size = UDim2.new(1, -24, 0, 0)
+            body.AutomaticSize = Enum.AutomaticSize.Y
+            body.BackgroundTransparency = 1
+            body.Visible = isOpen
+            body.Parent = card
+            local bl = Instance.new("UIListLayout", body)
+            bl.SortOrder = Enum.SortOrder.LayoutOrder
+            bl.Padding = UDim.new(0, 8)
+            local bp = Instance.new("UIPadding", body)
+            bp.PaddingBottom = UDim.new(0, 10)
+
+            titleBtn.MouseButton1Click:Connect(function()
+                isOpen = not isOpen
+                body.Visible = isOpen
+                refreshTitle()
+            end)
+        end
+
+        place(parent, card)
+        registry[#registry + 1] = {card = card, title = string.lower(title), page = parent, order = card.LayoutOrder}
         return body
     end
 
-    local function addItemPicker(parent, get, set, withAuto)
-        local box = Instance.new("ScrollingFrame")
-        box.LayoutOrder = nextOrder(parent)
-        box.Size = UDim2.new(1, 0, 0, 118)
-        box.BackgroundColor3 = Theme.Item
-        box.BorderSizePixel = 0
-        box.ScrollBarThickness = 3
-        box.ScrollBarImageColor3 = Theme.Accent
-        box.AutomaticCanvasSize = Enum.AutomaticSize.Y
-        box.CanvasSize = UDim2.new(0, 0, 0, 0)
-        box.Parent = parent
-        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
-        local ll = Instance.new("UIListLayout", box)
-        ll.Padding = UDim.new(0, 4)
-        ll.SortOrder = Enum.SortOrder.LayoutOrder
-        local pd = Instance.new("UIPadding", box)
-        pd.PaddingTop = UDim.new(0, 4); pd.PaddingBottom = UDim.new(0, 4)
-        pd.PaddingLeft = UDim.new(0, 4); pd.PaddingRight = UDim.new(0, 4)
-
-        local function rebuild()
-            for _, c in ipairs(box:GetChildren()) do
-                if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
+    -- search across every tab
+    local searching = false
+    local function applySearch()
+        local q = string.lower(SearchBox.Text or "")
+        if q == "" then
+            if searching then
+                searching = false
+                for _, e in ipairs(registry) do
+                    e.card.Parent = e.page
+                    e.card.LayoutOrder = e.order
+                end
+                resultsPage.Visible = false
+                noResults.Visible = false
+                showTab(activeTab)
             end
-            local names = {}
-            if withAuto then names[1] = "Auto" end
-            for _, n in ipairs(Inv.names()) do names[#names + 1] = n end
-            if #names == 0 then
-                local l = Instance.new("TextLabel")
-                l.Size = UDim2.new(1, 0, 0, 26)
-                l.BackgroundTransparency = 1
-                l.Text = "(no items in inventory)"
-                l.TextColor3 = Theme.TextDim
-                l.TextSize = 12
-                l.Font = Enum.Font.Gotham
-                l.Parent = box
-                return
-            end
-            for i, n in ipairs(names) do
-                local b = Instance.new("TextButton")
-                b.LayoutOrder = i
-                b.Size = UDim2.new(1, -6, 0, 26)
-                b.BackgroundColor3 = (get() == n) and Theme.Accent or Theme.Bg
-                b.Text = (n == "Auto") and "Auto (damage items only)" or n
-                b.TextColor3 = Theme.Text
-                b.TextSize = 12
-                b.Font = Enum.Font.GothamBold
-                b.BorderSizePixel = 0
-                b.Parent = box
-                Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
-                b.MouseButton1Click:Connect(function()
-                    set(n)
-                    rebuild()
-                end)
+            return
+        end
+        if not searching then
+            searching = true
+            for _, t in ipairs(tabs) do t.page.Visible = false end
+            resultsPage.Visible = true
+        end
+        local n = 0
+        for _, e in ipairs(registry) do
+            if string.find(e.title, q, 1, true) then
+                n = n + 1
+                e.card.LayoutOrder = n
+                e.card.Parent = resultsScroll
+            else
+                e.card.Parent = e.page
+                e.card.LayoutOrder = e.order
             end
         end
+        noResults.Visible = n == 0
+    end
+    SearchBox:GetPropertyChangedSignal("Text"):Connect(applySearch)
 
-        Inv.listeners[#Inv.listeners + 1] = rebuild
-        rebuild()
+    -- ===== COMBAT TAB =====
+    do
+        local b = addFeature(combatPage, "Auto Aim", false, function(s) State.AutoLock = s end, true)
+        addCycle(b, "Target", TARGETS, State.AimTarget, function(v) State.AimTarget = v end)
+        addCycle(b, "Aim Part", {"Head", "Torso", "Root"}, State.AimPart, function(v) State.AimPart = v end)
+        addCycle(b, "Closest To", {"Distance", "Crosshair"}, State.AimPriority, function(v) State.AimPriority = v end)
+        addSlider(b, "Smoothness (higher = slower)", 1, 100, State.AimSmooth, function(v) State.AimSmooth = v end)
+        addSlider(b, "Range", 10, 1000, State.Range, function(v) State.Range = v end)
+        addToggle(b, "Wall Check", State.WallCheck, function(s) State.WallCheck = s end)
+        addToggle(b, "Face Target (no Shift Lock)", State.FaceTarget, function(s) State.FaceTarget = s end)
+
+        b = addFeature(combatPage, "FOV Circle", State.CircleEnabled, function(s) State.CircleEnabled = s end, false)
+        addToggle(b, "Limit Aim To Circle", State.CircleLimit, function(s) State.CircleLimit = s end)
+        addSlider(b, "Radius", 20, 600, State.CircleRadius, function(v) State.CircleRadius = v end)
+        addSlider(b, "Thickness", 1, 6, State.CircleThickness, function(v) State.CircleThickness = v end)
+        addSlider(b, "Fill", 0, 40, State.CircleFill, function(v) State.CircleFill = v end)
+        addCycle(b, "Color", PALETTE_ORDER, State.CircleColor, function(v) State.CircleColor = v end)
+
+        b = addFeature(combatPage, "Auto Attack", false, function(s) State.AtkEnabled = s end, false)
+        addCycle(b, "Target", TARGETS, State.AtkTarget, function(v) State.AtkTarget = v end)
+        addSlider(b, "Range", 3, 60, State.AtkRange, function(v) State.AtkRange = v end)
+        addSlider(b, "Swings per second", 1, 20, State.AtkRate, function(v) State.AtkRate = v end)
+        addTextBox(b, "Tool name (empty / Auto = held tool)", "", function(t)
+            State.AtkItem = (t == "" and "Auto") or t
+        end)
+        addToggle(b, "Face Target", State.AtkFace, function(s) State.AtkFace = s end)
+        addToggle(b, "Wall Check", State.AtkWall, function(s) State.AtkWall = s end)
+
+        b = addFeature(combatPage, "Item Spam (equip / unequip)", false, function(s) State.SpamEnabled = s end, false)
+        addTextBox(b, "Tool name (partial ok)", "", function(t) State.SpamItem = t end)
+        addSlider(b, "Cycles per second", 1, 20, State.SpamRate, function(v) State.SpamRate = v end)
+        addToggle(b, "Use tool when equipped", State.SpamUse, function(s) State.SpamUse = s end)
+
+        b = addFeature(combatPage, "Hitbox", false, function(s)
+            State.HitEnabled = s
+            if not s then Hitbox.RestoreAll() end
+        end, false)
+        addCycle(b, "Mode (Weapon / Enemies)", {"Weapon", "Enemies"}, State.HitMode, function(v)
+            State.HitMode = v
+            Hitbox.RestoreAll()
+        end)
+        addCycle(b, "Enemy Target", TARGETS, State.HitTarget, function(v)
+            State.HitTarget = v
+            Hitbox.RestoreAll()
+        end)
+        addSlider(b, "Size (studs, Enemies = sphere diameter)", 2, 60, State.HitSize, function(v) State.HitSize = v end)
+        addToggle(b, "Touch Assist (Enemies mode)", State.HitReal, function(s) State.HitReal = s end)
+        addToggle(b, "Show Hitbox", State.HitShow, function(s) State.HitShow = s end)
+        addCycle(b, "Color", PALETTE_ORDER, State.HitColor, function(v) State.HitColor = v end)
+        addStatus(b, function() return Hitbox.Status end)
+
+        b = addFeature(combatPage, "Auto Dodge", false, function(s) State.DodgeEnabled = s end, false)
+        addCycle(b, "Target", TARGETS, State.DodgeTarget, function(v) State.DodgeTarget = v end)
+        addCycle(b, "Detect", {"All", "Attacks", "Projectiles", "On Hit"}, State.DodgeDetect, function(v) State.DodgeDetect = v end)
+        addCycle(b, "Style", {"Slide", "Dash", "Blink"}, State.DodgeStyle, function(v) State.DodgeStyle = v end)
+        addSlider(b, "Slide Time (x0.01s)", 8, 40, State.DodgeTime, function(v) State.DodgeTime = v end)
+        addSlider(b, "Sensitivity", 1, 10, State.DodgeSens, function(v) State.DodgeSens = v end)
+        addSlider(b, "Detect Range", 5, 60, State.DodgeRange, function(v) State.DodgeRange = v end)
+        addSlider(b, "Dodge Distance", 3, 30, State.DodgeDistance, function(v) State.DodgeDistance = v end)
+        addSlider(b, "Cooldown (x0.1s)", 1, 30, State.DodgeCooldown, function(v) State.DodgeCooldown = v end)
     end
 
-    -- ═══ COMBAT ═══
+    -- ===== VISUALS TAB =====
     do
-        local c = addCard(combatPage, "Auto Aim", G("AutoLock"), S("AutoLock"), true)
-        addCycle(c, "Target", TARGETS, G("AimTarget"), S("AimTarget"))
-        addCycle(c, "Aim Part", {"Head", "Torso", "HumanoidRootPart"}, G("AimPart"), S("AimPart"))
-        addCycle(c, "Priority", {"Distance", "Crosshair"}, G("AimPriority"), S("AimPriority"))
-        addToggle(c, "Wall Check (visible only)", State.WallCheck, S("WallCheck"))
-        addToggle(c, "Face Target (body)", State.FaceTarget, S("FaceTarget"))
-        addSlider(c, "Range (studs)", 10, 500, State.Range, S("Range"))
-        addSlider(c, "Smoothness", 0, 100, State.AimSmooth, S("AimSmooth"))
+        local b = addFeature(visualPage, "ESP", false, function(s) State.ESPEnabled = s end, true)
+        addCycle(b, "Target", TARGETS, State.ESPTarget, function(v) State.ESPTarget = v end)
+        addCycle(b, "Color Mode", {"Type", "Health", "Visible", "Rainbow"}, State.ESPColorMode, function(v) State.ESPColorMode = v end)
+        addToggle(b, "Name", State.ESPName, function(s) State.ESPName = s end)
+        addToggle(b, "Health Bar + HP", State.ESPHealth, function(s) State.ESPHealth = s end)
+        addToggle(b, "Distance", State.ShowDistance, function(s) State.ShowDistance = s end)
+        addToggle(b, "Held Tool", State.ESPTool, function(s) State.ESPTool = s end)
+        addToggle(b, "Outline Glow", State.ShowHighlight, function(s) State.ShowHighlight = s end)
+        addToggle(b, "Box", State.ShowBox, function(s) State.ShowBox = s end)
+        addToggle(b, "Fade With Distance", State.ESPFade, function(s) State.ESPFade = s end)
+        addSlider(b, "Max Distance", 50, 2000, State.ESPMaxDist, function(v) State.ESPMaxDist = v end)
+        addSlider(b, "Text Size", 10, 20, State.ESPTextSize, function(v) State.ESPTextSize = v end)
 
-        c = addCard(combatPage, "FOV Circle", G("CircleEnabled"), S("CircleEnabled"), false)
-        addToggle(c, "Limit Aim To Circle", State.CircleLimit, S("CircleLimit"))
-        addSlider(c, "Radius", 30, 500, State.CircleRadius, S("CircleRadius"))
-        addSlider(c, "Thickness", 1, 8, State.CircleThickness, S("CircleThickness"))
-        addSlider(c, "Fill (%)", 0, 60, State.CircleFill, S("CircleFill"))
-        addCycle(c, "Color", PALETTE_ORDER, G("CircleColor"), S("CircleColor"))
+        b = addFeature(visualPage, "Tracer Lines", false, function(s) State.TracerEnabled = s end, false)
+        addCycle(b, "Target", TARGETS, State.TracerTarget, function(v) State.TracerTarget = v end)
 
-        c = addCard(combatPage, "Hitbox", G("HitEnabled"), S("HitEnabled"), false)
-        addCycle(c, "Mode", {"Weapon", "Enemies"}, G("HitMode"), S("HitMode"))
-        addNote(c, "Weapon mode really extends your tool's reach. Enemies mode is a visual preview only; it never resizes another player's real part.")
-        addCycle(c, "Enemy Target", TARGETS, G("HitTarget"), S("HitTarget"))
-        addSlider(c, "Size (studs)", 2, 60, State.HitSize, S("HitSize"))
-        addToggle(c, "Show Box", State.HitShow, S("HitShow"))
-        addCycle(c, "Box Color", PALETTE_ORDER, G("HitColor"), S("HitColor"))
-
-        c = addCard(combatPage, "Auto Dodge", G("DodgeEnabled"), S("DodgeEnabled"), false)
-        addCycle(c, "Target", TARGETS, G("DodgeTarget"), S("DodgeTarget"))
-        addCycle(c, "Detect", {"All", "Attacks", "Projectiles", "Damage"}, G("DodgeDetect"), S("DodgeDetect"))
-        addCycle(c, "Style", {"Blink", "Backstep", "Hop"}, G("DodgeStyle"), S("DodgeStyle"))
-        addSlider(c, "Sensitivity", 1, 10, State.DodgeSens, S("DodgeSens"))
-        addSlider(c, "Detect Range (studs)", 5, 40, State.DodgeRange, S("DodgeRange"))
-        addSlider(c, "Dodge Distance (studs)", 4, 24, State.DodgeDistance, S("DodgeDistance"))
-        addSlider(c, "Cooldown (x0.1s)", 1, 20, State.DodgeCooldown, S("DodgeCooldown"))
-    end
-
-    -- ═══ VISUALS ═══
-    do
-        local c = addCard(visualPage, "ESP", G("ESPEnabled"), S("ESPEnabled"), true)
-        addCycle(c, "Target", TARGETS, G("ESPTarget"), S("ESPTarget"))
-        addToggle(c, "Highlight", State.ShowHighlight, S("ShowHighlight"))
-        addToggle(c, "Distance", State.ShowDistance, S("ShowDistance"))
-        addToggle(c, "Box", State.ShowBox, S("ShowBox"))
-
-        c = addCard(visualPage, "Tracer Lines", G("TracerEnabled"), S("TracerEnabled"), false)
-        addCycle(c, "Target", TARGETS, G("TracerTarget"), S("TracerTarget"))
-
-        c = addCard(visualPage, "Sword ESP + Hit FX", G("SwordESP"), S("SwordESP"), false)
-        addCycle(c, "Color", PALETTE_ORDER, G("SwordColor"), S("SwordColor"))
-        addSlider(c, "Fill Transparency (%)", 0, 100, State.SwordFill, S("SwordFill"))
-        addToggle(c, "Hit Flash", State.HitFlash, S("HitFlash"))
-        addToggle(c, "Hit Sound", State.SwordHitSound, S("SwordHitSound"))
-        addCycle(c, "Sound", {"Slash", "Lunge", "Unsheath", "Custom"}, G("HitSoundPreset"), S("HitSoundPreset"))
-        addTextBox(c, "Custom sound ID (Sound = Custom)", S("HitSoundId"))
-        addSlider(c, "Volume", 1, 10, State.HitVolume, S("HitVolume"))
-        addButton(c, "Play Test Sound", function() SwordFX.PlayHit() end)
-        addToggle(c, "Hit Particles", State.HitParticles, S("HitParticles"))
-        addCycle(c, "Particle Color", PALETTE_ORDER, G("HitParticleColor"), S("HitParticleColor"))
-        addSlider(c, "Particle Amount", 4, 40, State.HitParticleAmount, S("HitParticleAmount"))
-
-        c = addCard(visualPage, "Effects Range", nil, nil, false)
-        addNote(c, "Used by Star Trail and Hat when Show On is Players, NPCs or Everyone.")
-        addSlider(c, "Range (studs)", 20, 300, State.FxRange, S("FxRange"))
-
-        c = addCard(visualPage, "Star Trail", G("StarEnabled"), S("StarEnabled"), false)
-        addCycle(c, "Show On", SHOW_ON, G("StarShow"), S("StarShow"))
-        addCycle(c, "Color", PALETTE_ORDER, G("StarColor"), S("StarColor"))
-        addSlider(c, "Size", 1, 10, State.StarSize, S("StarSize"))
-        addSlider(c, "Amount (per sec)", 2, 60, State.StarRate, S("StarRate"))
-        addSlider(c, "Lifetime (x0.1s)", 3, 30, State.StarLife, S("StarLife"))
-        addSlider(c, "Spread (deg)", 0, 180, State.StarSpread, S("StarSpread"))
-        addSlider(c, "Float Up", 0, 10, State.StarFloat, S("StarFloat"))
-        addSlider(c, "Transparency (%)", 0, 90, State.StarTransparency, S("StarTransparency"))
-        addToggle(c, "Glow Halo", State.StarHalo, S("StarHalo"))
-        addToggle(c, "Only While Moving", State.StarOnlyMoving, S("StarOnlyMoving"))
-        addTextBox(c, "Custom star texture ID (optional)", S("StarTexture"))
-
-        c = addCard(visualPage, "Hat", G("HatEnabled"), S("HatEnabled"), false)
-        addCycle(c, "Show On", SHOW_ON, G("HatShow"), S("HatShow"))
-        addCycle(c, "Style", HAT_STYLE_ORDER, G("HatStyle"), S("HatStyle"))
-        addCycle(c, "Color", HAT_COLORS, G("HatColor"), S("HatColor"))
-        addSlider(c, "Size (%)", 50, 200, State.HatScale, S("HatScale"))
-        addSlider(c, "Height (x0.1 stud)", -10, 20, State.HatLift, S("HatLift"))
-        addToggle(c, "ESP Glow", State.HatGlow, S("HatGlow"))
-        addCycle(c, "Glow Color", PALETTE_ORDER, G("HatGlowColor"), S("HatGlowColor"))
-        addToggle(c, "See Through Walls", State.HatThrough, S("HatThrough"))
-
-        c = addCard(visualPage, "FPS / Ping", G("StatsEnabled"), function(v)
-            State.StatsEnabled = v
-            setStatsVisible(v)
+        b = addFeature(visualPage, "Light", false, function(s)
+            State.LightEnabled = s
+            if not s then Light.RestoreAll() end
         end, false)
-        addNote(c, "Draggable box, stays visible when the menu is minimized.")
-
-        c = addCard(visualPage, "Light", G("LightEnabled"), function(v)
-            State.LightEnabled = v
-            if not v then Light.RestoreAll() end
-        end, false)
-        addCycle(c, "Mode", {"Fullbright", "Bright"}, G("LightMode"), function(v)
+        addCycle(b, "Mode", {"Bright", "Fullbright"}, State.LightMode, function(v)
             State.LightMode = v
             Light.RestoreAll()
         end)
-        addSlider(c, "Brightness (Bright mode)", 0, 10, State.LightValue, S("LightValue"))
+        addSlider(b, "Brightness (Bright mode)", 1, 10, State.LightValue, function(v) State.LightValue = v end)
 
-        c = addCard(visualPage, "Camera FOV", G("FOVEnabled"), setFOVEnabled, false)
-        addSlider(c, "FOV", 30, 120, State.FOVValue, S("FOVValue"))
+        b = addFeature(visualPage, "Camera FOV", false, function(s)
+            State.FOVEnabled = s
+            if not s then restoreFov() end
+        end, false)
+        addSlider(b, "Field of View", 30, 120, State.FOVValue, function(v) State.FOVValue = v end)
+
+        addFeature(visualPage, "FPS / Ping Display", false, function(s) State.StatsEnabled = s end, nil)
     end
 
-    -- ═══ ITEMS ═══
+    -- ===== MOVEMENT TAB =====
     do
-        local c = addCard(itemsPage, "Auto Attack", G("AtkEnabled"), S("AtkEnabled"), true)
-        addNote(c, "Attacks the nearest target in range. Auto only uses items detected as damage dealers; pick an item below to force it.")
-        addCycle(c, "Target", TARGETS, G("AtkTarget"), S("AtkTarget"))
-        addSlider(c, "Range (studs)", 4, 60, State.AtkRange, S("AtkRange"))
-        addSlider(c, "Speed (hits/sec)", 1, 20, State.AtkRate, S("AtkRate"))
-        addToggle(c, "Face Target", State.AtkFace, S("AtkFace"))
-        addToggle(c, "Wall Check", State.AtkWall, S("AtkWall"))
-        addItemPicker(c, G("AtkItem"), S("AtkItem"), true)
+        local b = addFeature(movePage, "Speed", false, function(s)
+            State.SpeedEnabled = s
+            if not s then restoreSpeed() end
+        end, true)
+        addSlider(b, "Value", 16, 200, State.SpeedValue, function(v) State.SpeedValue = v end)
 
-        c = addCard(itemsPage, "Item Spam (equip / unequip)", G("SpamEnabled"), S("SpamEnabled"), true)
-        addNote(c, "Pick an item, then it is equipped and unequipped over and over. Auto Attack takes priority while it has a target.")
-        addSlider(c, "Speed (switches/sec)", 1, 30, State.SpamRate, S("SpamRate"))
-        addToggle(c, "Use Item When Equipped", State.SpamUse, S("SpamUse"))
-        addItemPicker(c, G("SpamItem"), S("SpamItem"), false)
+        b = addFeature(movePage, "Jump", false, function(s)
+            State.JumpEnabled = s
+            if not s then restoreJump() end
+        end, true)
+        addSlider(b, "Value", 50, 300, State.JumpValue, function(v) State.JumpValue = v end)
+
+        b = addFeature(movePage, "Bhop", false, function(s) State.BhopEnabled = s end, true)
+        addCycle(b, "Trigger (Auto = while moving)", {"Auto", "Hold"}, State.BhopMode, function(v) State.BhopMode = v end)
+        addToggle(b, "Speed Gain Per Hop", State.BhopSpeedGain, function(s) State.BhopSpeedGain = s end)
+        addSlider(b, "Gain Per Hop", 1, 10, State.BhopGainStep, function(v) State.BhopGainStep = v end)
+        addSlider(b, "Max Bonus Speed", 10, 100, State.BhopMaxBoost, function(v) State.BhopMaxBoost = v end)
+        addToggle(b, "Air Boost (keeps speed in air)", State.BhopAir, function(s) State.BhopAir = s end)
+        addStatus(b, function()
+            if not State.BhopEnabled then return "Bhop off" end
+            return string.format("Speed %.0f | bonus +%.0f", Bhop.speed, Bhop.boost)
+        end)
+
+        b = addFeature(movePage, "Fly", false, function(s) Fly.Set(s) end, true)
+        addSlider(b, "Speed", 10, 200, State.FlySpeed, function(v) State.FlySpeed = v end)
+
+        b = addFeature(movePage, "Follow / Orbit", false, function(s) State.TPFollowEnabled = s end, false)
+        addCycle(b, "Follow", {"All", "Players", "NPCs", "Name"}, State.FollowMode, function(v) State.FollowMode = v end)
+        addTextBox(b, "Player name (for Name mode)", "", function(t) State.NameLoopTarget = t end)
+        addToggle(b, "Orbit Around Target", State.OrbitEnabled, function(s) State.OrbitEnabled = s end)
+        addSlider(b, "Orbit Speed (deg/s)", 30, 720, State.OrbitSpeed, function(v) State.OrbitSpeed = v end)
+        addSlider(b, "Distance", 2, 30, State.TPFollowDist, function(v) State.TPFollowDist = v end)
+        addSlider(b, "Height", -10, 20, State.OrbitHeight, function(v) State.OrbitHeight = v end)
     end
 
-    -- ═══ MOVEMENT ═══
+    -- ===== EFFECTS TAB =====
     do
-        local c = addCard(movePage, "Speed", G("SpeedEnabled"), setSpeedEnabled, true)
-        addSlider(c, "Walk Speed", 16, 200, State.SpeedValue, S("SpeedValue"))
+        local b = addFeature(fxPage, "Hit Sound", false, function(s)
+            State.SwordHitSound = s
+            if s then HitFX.Prepare() end
+        end, true)
+        addCycle(b, "Detect", {"Both", "Damage", "Touch"}, State.HitDetect, function(v) State.HitDetect = v end)
+        addCycle(b, "Sound", HIT_ORDER, State.HitSoundPreset, function(v)
+            State.HitSoundPreset = v
+            HitFX.Prepare()
+        end)
+        addTextBox(b, "Custom sound ID (for Custom)", "", function(t)
+            State.HitSoundId = t
+            HitFX.Prepare()
+        end)
+        addSlider(b, "Volume", 0, 10, State.HitVolume, function(v) State.HitVolume = v end)
+        addSlider(b, "Pitch (10 = normal)", 5, 20, State.HitPitch, function(v) State.HitPitch = v end)
+        addToggle(b, "Random Pitch", State.HitPitchVar, function(s) State.HitPitchVar = s end)
+        addSlider(b, "Cooldown (x0.1s)", 0, 10, State.HitCooldown, function(v) State.HitCooldown = v end)
+        addToggle(b, "Different Kill Sound", State.HitKillSound, function(s)
+            State.HitKillSound = s
+            HitFX.Prepare()
+        end)
+        addCycle(b, "Kill Sound", KILL_ORDER, State.HitKillPreset, function(v)
+            State.HitKillPreset = v
+            HitFX.Prepare()
+        end)
+        addButton(b, "Test Sound", function() HitFX.Test() end)
+        addStatus(b, function() return HitFX.SoundStatus() end)
 
-        c = addCard(movePage, "Jump Power", G("JumpEnabled"), setJumpEnabled, false)
-        addSlider(c, "Jump Value", 50, 300, State.JumpValue, S("JumpValue"))
+        b = addFeature(fxPage, "Hit Effects", nil, nil, false)
+        addToggle(b, "Hit Flash", State.HitFlash, function(s) State.HitFlash = s end)
+        addToggle(b, "Hit Particles", State.HitParticles, function(s) State.HitParticles = s end)
+        addCycle(b, "Particle Color", PALETTE_ORDER, State.HitParticleColor, function(v) State.HitParticleColor = v end)
+        addSlider(b, "Particle Amount", 4, 60, State.HitParticleAmount, function(v) State.HitParticleAmount = v end)
 
-        c = addCard(movePage, "Bhop", G("BhopEnabled"), S("BhopEnabled"), false)
-        addCycle(c, "Mode", {"Auto", "Hold"}, G("BhopMode"), S("BhopMode"))
-        addNote(c, "Auto hops while you're moving. Hold follows the touch jump button (or Space on PC).")
-        addToggle(c, "Speed Gain Per Hop", State.BhopSpeedGain, S("BhopSpeedGain"))
-        addSlider(c, "Gain Per Hop", 1, 10, State.BhopGainStep, S("BhopGainStep"))
-        addSlider(c, "Max Bonus Speed", 5, 100, State.BhopMaxBoost, S("BhopMaxBoost"))
-        addToggle(c, "Air Strafe Assist", State.BhopAir, S("BhopAir"))
+        b = addFeature(fxPage, "Sword ESP", false, function(s) State.SwordESP = s end, false)
+        addCycle(b, "Glow Color", PALETTE_ORDER, State.SwordColor, function(v) State.SwordColor = v end)
+        addSlider(b, "Glow", 0, 100, State.SwordFill, function(v) State.SwordFill = v end)
 
-        c = addCard(movePage, "Fly (Space up, LeftCtrl down)", G("FlyEnabled"), function(v) Fly.Set(v) end, false)
-        addSlider(c, "Fly Speed", 10, 300, State.FlySpeed, S("FlySpeed"))
+        b = addFeature(fxPage, "Visual Hat", false, function(s)
+            State.HatEnabled = s
+            if not s then Hat.Clear() end
+            Hat.Request()
+        end, false)
+        addCycle(b, "Style", {"Farmer", "Wide Brim", "Witch", "Halo"}, State.HatStyle, function(v)
+            State.HatStyle = v
+            Hat.Request()
+        end)
+        addCycle(b, "Color", HAT_COLORS, State.HatColor, function(v) State.HatColor = v; Hat.Request() end)
+        addCycle(b, "Show On", SHOW_ON, State.HatShow, function(v) State.HatShow = v; Hat.Request() end)
+        addToggle(b, "ESP Glow (outline)", State.HatGlow, function(s) State.HatGlow = s; Hat.Request() end)
+        addCycle(b, "Glow Color", PALETTE_ORDER, State.HatGlowColor, function(v) State.HatGlowColor = v; Hat.Request() end)
+        addToggle(b, "See Through Walls", State.HatThrough, function(s) State.HatThrough = s; Hat.Request() end)
+        addSlider(b, "Size (%)", 50, 200, State.HatScale, function(v) State.HatScale = v; Hat.Request() end)
+        addSlider(b, "Height", -10, 10, State.HatLift, function(v) State.HatLift = v; Hat.Request() end)
 
-        c = addCard(movePage, "Follow / Orbit", G("TPFollowEnabled"), S("TPFollowEnabled"), false)
-        addCycle(c, "Follow", {"All", "Players", "NPCs", "Name"}, G("FollowMode"), S("FollowMode"))
-        addTextBox(c, "Player name (Follow = Name, partial ok)", S("NameLoopTarget"))
-        addToggle(c, "Orbit (circle around target)", State.OrbitEnabled, S("OrbitEnabled"))
-        addSlider(c, "Radius", 1, 30, State.TPFollowDist, S("TPFollowDist"))
-        addSlider(c, "Orbit Speed (deg/s)", 30, 720, State.OrbitSpeed, S("OrbitSpeed"))
-        addSlider(c, "Orbit Height", 0, 15, State.OrbitHeight, S("OrbitHeight"))
+        b = addFeature(fxPage, "Star Trail", false, function(s)
+            State.StarEnabled = s
+            if s then Stars.Force() else Stars.Clear() end
+        end, false)
+        addCycle(b, "Show On", SHOW_ON, State.StarShow, function(v) State.StarShow = v; Stars.Force() end)
+        addCycle(b, "Color", PALETTE_ORDER, State.StarColor, function(v) State.StarColor = v; Stars.Refresh() end)
+        addSlider(b, "Size", 1, 10, State.StarSize, function(v) State.StarSize = v; Stars.Refresh() end)
+        addSlider(b, "Amount per second", 2, 60, State.StarRate, function(v) State.StarRate = v end)
+        addSlider(b, "Length (x0.1s)", 4, 40, State.StarLife, function(v) State.StarLife = v; Stars.Refresh() end)
+        addSlider(b, "Spread", 0, 180, State.StarSpread, function(v) State.StarSpread = v; Stars.Refresh() end)
+        addSlider(b, "Float Up", -10, 10, State.StarFloat, function(v) State.StarFloat = v; Stars.Refresh() end)
+        addSlider(b, "Transparency", 0, 90, State.StarTransparency, function(v) State.StarTransparency = v; Stars.Refresh() end)
+        addToggle(b, "Soft Halo Layer", State.StarHalo, function(s) State.StarHalo = s end)
+        addToggle(b, "Only While Moving", State.StarOnlyMoving, function(s) State.StarOnlyMoving = s end)
+        addTextBox(b, "Custom star Image ID (optional)", "", function(t) State.StarTexture = t; Stars.Refresh() end)
+
+        b = addFeature(fxPage, "Effect Range (Players / NPCs)", nil, nil, true)
+        addSlider(b, "Range (studs)", 20, 300, State.FxRange, function(v) State.FxRange = v end)
     end
 
-    -- ═══ PROTECTION + DIAGNOSTICS ═══
+    -- ===== PROTECTION TAB =====
     do
-        local c = addCard(protectPage, "Core Protection", nil, nil, true)
-        addToggle(c, "Anti AFK", State.AntiAFK, S("AntiAFK"))
-        addToggle(c, "Anti Kick (needs hookmetamethod)", State.AntiKick, S("AntiKick"))
-        addToggle(c, "Anti Desync (best effort)", State.AntiDesync, S("AntiDesync"))
+        addFeature(protectPage, "Anti AFK", State.AntiAFK, function(s) State.AntiAFK = s end, nil)
+        addFeature(protectPage, "Anti Kick", State.AntiKick, function(s) State.AntiKick = s end, nil)
+        addFeature(protectPage, "Anti Desync", State.AntiDesync, function(s) State.AntiDesync = s end, nil)
 
-        c = addCard(protectPage, "Stealth / Anti-Ban", G("StealthEnabled"), S("StealthEnabled"), true)
-        addNote(c, "Reduces obvious automation signatures: exact-interval actions, instant teleports, a stream of notifications. No script can guarantee a game won't ban you.")
-        addToggle(c, "Randomize Timing", State.StealthJitter, S("StealthJitter"))
-        addToggle(c, "Smooth Teleports", State.StealthSmooth, S("StealthSmooth"))
-        addToggle(c, "Silent Notifications", State.StealthSilent, S("StealthSilent"))
+        local b = addFeature(protectPage, "Stealth (reduce obvious automation)", State.StealthEnabled, function(s) State.StealthEnabled = s end, false)
+        addToggle(b, "Timing Jitter", State.StealthJitter, function(s) State.StealthJitter = s end)
+        addToggle(b, "Smooth Long Teleports", State.StealthSmooth, function(s) State.StealthSmooth = s end)
+        addToggle(b, "Silent Notifications", State.StealthSilent, function(s) State.StealthSilent = s end)
 
-        c = addCard(protectPage, "Diagnostics", nil, nil, true)
-        if #Errors == 0 then
-            addNote(c, "All modules loaded cleanly.")
-        else
-            addNote(c, #Errors .. " module(s) failed to load and were disabled; everything else still works:")
-            for _, e in ipairs(Errors) do
-                addNote(c, "• " .. e)
+        b = addFeature(protectPage, "Diagnostics", nil, nil, #Errors > 0)
+        addStatus(b, function()
+            if #Errors == 0 then return "All modules loaded OK" end
+            return table.concat(Errors, "\n")
+        end)
+    end
+
+    showTab(1)
+
+    -- Anti AFK
+    track(LocalPlayer.Idled:Connect(function()
+        if State.IsDestroyed or not State.AntiAFK then return end
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.new(0, 0))
+        end)
+    end))
+    task.spawn(function()
+        while not State.IsDestroyed do
+            task.wait(Stealth.JitterDuration(55))
+            if State.AntiAFK and not State.IsDestroyed then
+                pcall(function()
+                    VirtualUser:CaptureController()
+                    VirtualUser:ClickButton2(Vector2.new(0, 0))
+                end)
             end
         end
-        addButton(c, "Copy Error Log To Notification", function()
-            Stealth.Notify("manex diagnostics", #Errors .. " error(s). Check the Diagnostics card.")
+    end)
+
+    -- Anti kick (needs hookmetamethod)
+    pcall(function()
+        if not (hookmetamethod and getnamecallmethod) then return end
+        local old
+        old = hookmetamethod(game, "__namecall", (newcclosure or function(f) return f end)(function(self, ...)
+            if State.AntiKick and not State.IsDestroyed
+                and self == LocalPlayer and getnamecallmethod() == "Kick" then
+                return
+            end
+            return old(self, ...)
+        end))
+    end)
+
+    -- Destroy
+    DestroyBtn.MouseButton1Click:Connect(function()
+        State.IsDestroyed = true
+        State.AutoLock = false
+        pcall(Fly.Set, false)
+        pcall(function() RunService:UnbindFromRenderStep("manex_aim") end)
+        pcall(Bhop.Cleanup)
+        pcall(Hitbox.RestoreAll)
+        pcall(HitFX.Cleanup)
+        pcall(Stars.Clear)
+        pcall(Hat.Clear)
+        pcall(Dodge.Cleanup)
+        pcall(ESP.Clear)
+        pcall(Tracers.Clear)
+        pcall(restoreSpeed)
+        pcall(restoreJump)
+        pcall(restoreFov)
+        pcall(Light.RestoreAll)
+        for _, c in ipairs(rtConns) do pcall(function() c:Disconnect() end) end
+        for _, g in ipairs(Guis) do pcall(function() g:Destroy() end) end
+        print("[manex] Destroyed")
+    end)
+
+    if #Errors > 0 then
+        pcall(function()
+            StarterGui:SetCore("SendNotification", {
+                Title = "manex",
+                Text = #Errors .. " module(s) failed. See Protection > Diagnostics",
+                Duration = 8,
+            })
         end)
     end
 end)
 
-if uiBuilt then
-    print("[manex] UI 0.43 loaded, " .. #Errors .. " module error(s)")
-    pcall(function() StarterGui:SetCore("SendNotification", {Title = "manex", Text = "Loaded (" .. #Errors .. " warnings)", Duration = 3}) end)
-else
-    -- Absolute last resort: the menu itself failed. Show a plain red box with
-    -- the reason so it's never a silent failure again.
-    warn("[manex] UI FAILED TO BUILD: " .. tostring(Errors[#Errors]))
-    local eg = Instance.new("ScreenGui")
-    eg.Name = "manex_error"
-    eg.ResetOnSpawn = false
-    eg.IgnoreGuiInset = true
-    mount(eg)
-    local box = Instance.new("Frame")
-    box.AnchorPoint = Vector2.new(0.5, 0.5)
-    box.Position = UDim2.new(0.5, 0, 0.5, 0)
-    box.Size = UDim2.new(0, 420, 0, 160)
-    box.BackgroundColor3 = Color3.fromRGB(30, 10, 10)
-    box.BorderSizePixel = 0
-    box.Parent = eg
-    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 10)
-    local stroke = Instance.new("UIStroke", box)
-    stroke.Color = Theme.Bad
-    stroke.Thickness = 2
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -24, 1, -24)
-    lbl.Position = UDim2.new(0, 12, 0, 12)
-    lbl.BackgroundTransparency = 1
-    lbl.TextColor3 = Color3.fromRGB(255, 220, 220)
-    lbl.TextWrapped = true
-    lbl.TextSize = 13
-    lbl.Font = Enum.Font.Gotham
-    lbl.TextYAlignment = Enum.TextYAlignment.Top
-    lbl.Text = "manex UI failed to build.\n\n" .. tostring(Errors[#Errors] or "unknown error")
-    lbl.Parent = box
+if not success then
+    warn("[manex] UI error: " .. tostring(err))
+    pcall(function()
+        local g = Instance.new("ScreenGui")
+        g.Name = "manex_error"
+        g.ResetOnSpawn = false
+        g.IgnoreGuiInset = true
+        g.DisplayOrder = 1000
+        mount(g)
+        local l = Instance.new("TextLabel")
+        l.Size = UDim2.new(1, -40, 0, 140)
+        l.Position = UDim2.new(0, 20, 0, 20)
+        l.BackgroundColor3 = Color3.fromRGB(60, 10, 10)
+        l.TextColor3 = Color3.fromRGB(255, 220, 220)
+        l.TextWrapped = true
+        l.TextSize = 14
+        l.Font = Enum.Font.GothamMedium
+        l.TextXAlignment = Enum.TextXAlignment.Left
+        l.TextYAlignment = Enum.TextYAlignment.Top
+        l.Text = "manex menu failed to build:\n" .. tostring(err)
+        l.Parent = g
+    end)
 end
+
+print("[manex] Loaded OK (" .. #Errors .. " module errors)")
