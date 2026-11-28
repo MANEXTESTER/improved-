@@ -2463,6 +2463,249 @@ safe("Dodge", function()
         end
     end))
 end)
+-- ═══════════════ FPS UNLOCK + SMOOTH FPS ═══════════════
+local FPSCfg = {Cap = 240, Level = "Medium"}
+local function noopf() end
+local FPS = {
+    SetUnlock = noopf, RefreshCap = noopf,
+    SetSmooth = noopf, RefreshSmooth = noopf, Cleanup = noopf,
+    Status = function() return "module not loaded" end,
+    SmoothStatus = function() return "module not loaded" end,
+}
+
+safe("FPS", function()
+    local canCap = type(setfpscap) == "function"
+    local origCap = 60
+    if type(getfpscap) == "function" then
+        local ok, v = pcall(getfpscap)
+        if ok and type(v) == "number" and v > 0 then origCap = v end
+    end
+
+    -- live FPS counter
+    local live, frames, acc = 0, 0, 0
+    track(RunService.RenderStepped:Connect(function(dt)
+        frames = frames + 1
+        acc = acc + dt
+        if acc >= 0.5 then
+            live = math.floor(frames / acc + 0.5)
+            frames, acc = 0, 0
+        end
+    end))
+
+    -- ===== UNLOCK =====
+    local unlockOn = false
+    local function applyCap()
+        if canCap then pcall(setfpscap, FPSCfg.Cap) end
+    end
+
+    function FPS.SetUnlock(on)
+        unlockOn = on
+        if not canCap then return end
+        if on then applyCap() else pcall(setfpscap, origCap) end
+    end
+
+    function FPS.RefreshCap()
+        if unlockOn then applyCap() end
+    end
+
+    task.spawn(function()
+        while not State.IsDestroyed do
+            task.wait(3)
+            if unlockOn then applyCap() end
+        end
+    end)
+
+    function FPS.Status()
+        local s
+        if not canCap then
+            s = "Unlock: this executor has no setfpscap"
+        elseif unlockOn then
+            s = "Cap set to " .. FPSCfg.Cap
+        else
+            s = "Cap: default"
+        end
+        return s .. " | Live " .. live .. " FPS"
+    end
+
+    -- ===== SMOOTH FPS =====
+    local QUALITY = {Enum.QualityLevel.Level05, Enum.QualityLevel.Level03, Enum.QualityLevel.Level01}
+    local active, scanning = false, false
+    local gen = 0
+    local conn
+    local savedInst = setmetatable({}, {__mode = "k"})
+    local savedLight, savedQuality, savedTerrain
+
+    local function rank()
+        local l = FPSCfg.Level
+        if l == "Light" then return 1 end
+        if l == "Medium" then return 2 end
+        return 3
+    end
+
+    local function remember(o, prop)
+        local rec = savedInst[o]
+        if not rec then
+            rec = {}
+            savedInst[o] = rec
+        end
+        if rec[prop] == nil then rec[prop] = o[prop] end
+    end
+
+    local function skip(o)
+        if o:IsDescendantOf(particlesFolder) then return true end
+        local p = o.Parent
+        if p and p.Name == "manex_star_att" then return true end
+        return o:FindFirstAncestor("manex_hat") ~= nil
+    end
+
+    local function process(o, r)
+        if o:IsA("Terrain") or skip(o) then return end
+        if o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam")
+            or o:IsA("Fire") or o:IsA("Smoke") or o:IsA("Sparkles") then
+            if r >= 2 then
+                remember(o, "Enabled")
+                o.Enabled = false
+            end
+        elseif o:IsA("BasePart") then
+            if r >= 2 then
+                remember(o, "CastShadow")
+                o.CastShadow = false
+            end
+            if r >= 3 then
+                remember(o, "Material")
+                o.Material = Enum.Material.SmoothPlastic
+                remember(o, "Reflectance")
+                o.Reflectance = 0
+            end
+        elseif (o:IsA("Decal") or o:IsA("Texture")) and r >= 3 then
+            remember(o, "Transparency")
+            o.Transparency = 1
+        end
+    end
+
+    local function applyLighting()
+        local r = rank()
+        if not savedLight then
+            savedLight = {GlobalShadows = Lighting.GlobalShadows}
+            pcall(function() savedQuality = settings().Rendering.QualityLevel end)
+            local t = Workspace:FindFirstChildOfClass("Terrain")
+            if t then
+                savedTerrain = {}
+                for _, p in ipairs({"WaterWaveSize", "WaterWaveSpeed", "WaterReflectance"}) do
+                    pcall(function() savedTerrain[p] = t[p] end)
+                end
+            end
+        end
+        pcall(function() Lighting.GlobalShadows = false end)
+        pcall(function() settings().Rendering.QualityLevel = QUALITY[r] end)
+        for _, e in ipairs(Lighting:GetChildren()) do
+            if e.Name ~= "manex_blur" and (e:IsA("BloomEffect") or e:IsA("BlurEffect")
+                or e:IsA("DepthOfFieldEffect") or e:IsA("SunRaysEffect")) then
+                pcall(function()
+                    remember(e, "Enabled")
+                    e.Enabled = false
+                end)
+            end
+        end
+        if r >= 2 then
+            local t = Workspace:FindFirstChildOfClass("Terrain")
+            if t then
+                pcall(function()
+                    t.WaterWaveSize = 0
+                    t.WaterWaveSpeed = 0
+                    t.WaterReflectance = 0
+                end)
+            end
+        end
+    end
+
+    local function restoreLighting()
+        if savedLight then
+            pcall(function() Lighting.GlobalShadows = savedLight.GlobalShadows end)
+            savedLight = nil
+        end
+        if savedQuality then
+            pcall(function() settings().Rendering.QualityLevel = savedQuality end)
+            savedQuality = nil
+        end
+        if savedTerrain then
+            local t = Workspace:FindFirstChildOfClass("Terrain")
+            if t then
+                for p, v in pairs(savedTerrain) do
+                    pcall(function() t[p] = v end)
+                end
+            end
+            savedTerrain = nil
+        end
+    end
+
+    local function restoreInst()
+        for o, rec in pairs(savedInst) do
+            if o.Parent then
+                for prop, v in pairs(rec) do
+                    pcall(function() o[prop] = v end)
+                end
+            end
+            savedInst[o] = nil
+        end
+    end
+
+    local function scan(myGen)
+        local r = rank()
+        if r < 2 then return end
+        local n = 0
+        for _, o in ipairs(Workspace:GetDescendants()) do
+            if myGen ~= gen or not active or State.IsDestroyed then return end
+            pcall(process, o, r)
+            n = n + 1
+            if n % 250 == 0 then task.wait() end
+        end
+    end
+
+    function FPS.SetSmooth(on)
+        gen = gen + 1
+        if on then
+            active = true
+            applyLighting()
+            if conn then conn:Disconnect() end
+            conn = Workspace.DescendantAdded:Connect(function(d)
+                if active and rank() >= 2 then pcall(process, d, rank()) end
+            end)
+            local g = gen
+            scanning = true
+            task.spawn(function()
+                scan(g)
+                if g == gen then scanning = false end
+            end)
+        else
+            active = false
+            scanning = false
+            if conn then
+                conn:Disconnect()
+                conn = nil
+            end
+            restoreInst()
+            restoreLighting()
+        end
+    end
+
+    function FPS.RefreshSmooth()
+        if active then
+            FPS.SetSmooth(false)
+            FPS.SetSmooth(true)
+        end
+    end
+
+    function FPS.SmoothStatus()
+        if not active then return "Smooth FPS off" end
+        return (scanning and "Optimizing..." or "Applied") .. " (" .. FPSCfg.Level .. ") | Live " .. live .. " FPS"
+    end
+
+    function FPS.Cleanup()
+        FPS.SetSmooth(false)
+        if canCap and unlockOn then pcall(setfpscap, origCap) end
+    end
+end)
 
 -- ═══════════════ UI BUILDER (collapsible cards, search, status dots) ═══════════════
 local success, err = pcall(function()
@@ -3224,6 +3467,20 @@ local success, err = pcall(function()
         addSlider(b, "Field of View", 30, 120, State.FOVValue, function(v) State.FOVValue = v end)
 
         addFeature(visualPage, "FPS / Ping Display", false, function(s) State.StatsEnabled = s end, nil)
+
+                b = addFeature(visualPage, "FPS Unlock", false, function(s) FPS.SetUnlock(s) end, false)
+        addSlider(b, "FPS Cap", 60, 240, FPSCfg.Cap, function(v)
+            FPSCfg.Cap = v
+            FPS.RefreshCap()
+        end)
+        addStatus(b, function() return FPS.Status() end)
+
+        b = addFeature(visualPage, "Smooth FPS (less lag)", false, function(s) FPS.SetSmooth(s) end, false)
+        addCycle(b, "Level", {"Light", "Medium", "Max"}, FPSCfg.Level, function(v)
+            FPSCfg.Level = v
+            FPS.RefreshSmooth()
+        end)
+        addStatus(b, function() return FPS.SmoothStatus() end)
     end
 
     -- ===== MOVEMENT TAB =====
