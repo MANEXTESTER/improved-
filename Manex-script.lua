@@ -51,14 +51,14 @@ do
 end
 
 local Theme = {
-    Bg = Color3.fromRGB(14, 14, 18),
-    Panel = Color3.fromRGB(22, 22, 30),
-    Item = Color3.fromRGB(34, 34, 46),
-    Accent = Color3.fromRGB(130, 80, 255),
-    Text = Color3.fromRGB(245, 245, 250),
-    TextDim = Color3.fromRGB(140, 140, 160),
-    ToggleOn = Color3.fromRGB(130, 80, 255),
-    ToggleOff = Color3.fromRGB(45, 45, 55),
+    Bg = Color3.fromRGB(6, 10, 8),
+    Panel = Color3.fromRGB(10, 18, 14),
+    Item = Color3.fromRGB(16, 30, 23),
+    Accent = Color3.fromRGB(0, 255, 156),
+    Text = Color3.fromRGB(200, 255, 225),
+    TextDim = Color3.fromRGB(90, 140, 115),
+    ToggleOn = Color3.fromRGB(0, 255, 156),
+    ToggleOff = Color3.fromRGB(28, 44, 36),
 }
 
 local PALETTE = {
@@ -3358,6 +3358,143 @@ local success, err = pcall(function()
         end)
     end
 
+            -- ===== TERMINAL x LIQUID GLASS SKIN =====
+    local GREEN = Theme.Accent
+    local CYAN = Color3.fromRGB(80, 220, 255)
+
+    -- optional glass blur while the menu is open (blurs the game view behind the menu)
+    local glassOn = true
+    local blur = Instance.new("BlurEffect")
+    blur.Name = "manex_blur"
+    blur.Size = 0
+    blur.Enabled = false
+    blur.Parent = Lighting
+    Guis[#Guis + 1] = blur
+    addFeature(visualPage, "Glass Blur (menu open)", true, function(s) glassOn = s end, nil)
+    track(RunService.RenderStepped:Connect(function()
+        if State.IsDestroyed then return end
+        local want = (glassOn and Main.Visible) and 10 or 0
+        blur.Size = blur.Size + (want - blur.Size) * 0.2
+        blur.Enabled = blur.Size > 0.3
+    end))
+
+    -- walk every UI object once: monospace font, square corners, frosted fills
+    local function skin(o)
+        if o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox") then
+            o.Font = Enum.Font.Code
+            if o.TextSize > 12 then o.TextSize = o.TextSize - 1 end
+        elseif o:IsA("UICorner") then
+            local p = o.Parent
+            if o.CornerRadius.Scale >= 1 then
+                local small = p and p:IsA("GuiObject") and p.Size.X.Offset > 0
+                    and p.Size.X.Offset <= 48 and p.Size.Y.Offset <= 48
+                o.CornerRadius = UDim.new(0, small and 2 or 4)
+            else
+                o.CornerRadius = UDim.new(0, math.min(o.CornerRadius.Offset, 6))
+            end
+        elseif o:IsA("GuiObject") and o.BackgroundTransparency < 1 and o.BackgroundColor3 == Theme.Item then
+            o.BackgroundTransparency = 0.35
+            if (o:IsA("TextButton") or o:IsA("TextBox")) and not o:FindFirstChildOfClass("UIStroke") then
+                local s = Instance.new("UIStroke")
+                s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+                s.Color = GREEN
+                s.Transparency = 0.8
+                s.Thickness = 1
+                s.Parent = o
+            end
+        end
+    end
+    for _, root in ipairs({Main, FloatingIcon}) do
+        skin(root)
+        for _, o in ipairs(root:GetDescendants()) do skin(o) end
+    end
+
+    -- glass panels
+    Main.BackgroundTransparency = 0.12
+    Sidebar.BackgroundTransparency = 0.35
+    Header.BackgroundTransparency = 1
+    headerFix.Visible = false
+    headerLine.BackgroundTransparency = 0.5
+    for _, e in ipairs(registry) do
+        e.card.BackgroundTransparency = 0.5
+        local st = e.card:FindFirstChildOfClass("UIStroke")
+        if st then st.Color = GREEN; st.Transparency = 0.78 end
+    end
+
+    -- animated glass rim
+    local rimGrad = Instance.new("UIGradient")
+    rimGrad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, GREEN),
+        ColorSequenceKeypoint.new(0.5, CYAN),
+        ColorSequenceKeypoint.new(1, GREEN),
+    })
+    rimGrad.Parent = mainStroke
+    mainStroke.Transparency = 0.25
+    track(RunService.RenderStepped:Connect(function()
+        if State.IsDestroyed then return end
+        rimGrad.Rotation = (os.clock() * 25) % 360
+    end))
+
+    -- top highlight line
+    local rim = Instance.new("Frame")
+    rim.Size = UDim2.new(1, -24, 0, 1)
+    rim.Position = UDim2.new(0, 12, 0, 1)
+    rim.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    rim.BackgroundTransparency = 0
+    rim.BorderSizePixel = 0
+    rim.ZIndex = 6
+    rim.Parent = Main
+    local rg = Instance.new("UIGradient")
+    rg.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 1),
+        NumberSequenceKeypoint.new(0.5, 0.35),
+        NumberSequenceKeypoint.new(1, 1),
+    })
+    rg.Parent = rim
+
+    -- slow scan line
+    local scan = Instance.new("Frame")
+    scan.Size = UDim2.new(1, 0, 0, 36)
+    scan.Position = UDim2.new(0, 0, 0, 50)
+    scan.BackgroundColor3 = GREEN
+    scan.BackgroundTransparency = 0
+    scan.BorderSizePixel = 0
+    scan.Active = false
+    scan.ZIndex = 5
+    scan.Parent = Main
+    local sg = Instance.new("UIGradient")
+    sg.Rotation = 90
+    sg.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 1),
+        NumberSequenceKeypoint.new(0.5, 0.94),
+        NumberSequenceKeypoint.new(1, 1),
+    })
+    sg.Parent = scan
+    task.spawn(function()
+        while not State.IsDestroyed do
+            scan.Position = UDim2.new(0, 0, 0, 50)
+            local tw = TweenService:Create(scan, TweenInfo.new(4, Enum.EasingStyle.Linear), {Position = UDim2.new(0, 0, 1, 0)})
+            tw:Play()
+            task.wait(4.5)
+        end
+    end)
+
+    -- terminal text
+    SearchBox.PlaceholderText = "> grep features_"
+    Footer.Text = "[v0.42] RCtrl = hide"
+    FloatingIcon.Text = ">_"
+    FloatingIcon.TextSize = 16
+    FloatingIcon.BackgroundTransparency = 0.15
+    local cursorOn = true
+    task.spawn(function()
+        while not State.IsDestroyed do
+            Title.Text = "<font color='#00FF9C'>manex@root</font><font color='#7FA896'>:~$</font> glass"
+                .. (cursorOn and "<font color='#00FF9C'>_</font>" or " ")
+            cursorOn = not cursorOn
+            task.wait(0.55)
+        end
+    end)
+        
     showTab(1)
 
     -- Anti AFK
