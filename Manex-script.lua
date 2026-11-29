@@ -3728,12 +3728,12 @@ local success, err = pcall(function()
 
             b = addFeature(visualPage, "Smooth FPS (less lag)", false, function(s) ...
             addCycle(b, "Level", {"Light", "Medium", "Max"}, FPSCfg.Level, function(v)
-                FPSCfg.Level = v
-                FPS.RefreshSmooth()
-            end)
-            addButton(b, "Force Restore Everything", function() FPS.ForceRestore() end)
-            addStatus(b, function() return FPS.SmoothStatus() end)
-        end
+             FPSCfg.Level = v
+             FPS.RefreshSmooth()
+         end)
+         addButton(b, "Force Restore Everything", function() FPS.ForceRestore() end)
+         addStatus(b, function() return FPS.SmoothStatus() end)
+    end
 
     -- ===== MOVEMENT TAB =====
     do
