@@ -2645,9 +2645,233 @@ safe("FPS", function()
                 for prop, v in pairs(rec) do
                     pcall(function() o[prop] = v end)
                 end
-            end
-            savedInst[o] = nil
+-- ═══════════════ FPS UNLOCK + SMOOTH FPS (restore-safe) ═══════════════
+local FPSCfg = {Cap = 240, Level = "Medium"}
+local function noopf() end
+local FPS = {
+    SetUnlock = noopf, RefreshCap = noopf,
+    SetSmooth = noopf, RefreshSmooth = noopf, ForceRestore = noopf, Cleanup = noopf,
+    Status = function() return "module not loaded" end,
+    SmoothStatus = function() return "module not loaded" end,
+}
+
+safe("FPS", function()
+    local CollectionService = game:GetService("CollectionService")
+    local TAG, PREFIX = "manex_fps", "mxo_"
+    local PROPS = {"Enabled", "CastShadow", "Material", "Reflectance", "Transparency"}
+
+    local canCap = type(setfpscap) == "function"
+    local origCap = 60
+    if type(getfpscap) == "function" then
+        local ok, v = pcall(getfpscap)
+        if ok and type(v) == "number" and v > 0 then origCap = v end
+    end
+
+    -- live FPS counter
+    local live, frames, acc = 0, 0, 0
+    track(RunService.RenderStepped:Connect(function(dt)
+        frames = frames + 1
+        acc = acc + dt
+        if acc >= 0.5 then
+            live = math.floor(frames / acc + 0.5)
+            frames, acc = 0, 0
         end
+    end))
+
+    -- ===== UNLOCK =====
+    local unlockOn = false
+    local function applyCap()
+        if canCap then pcall(setfpscap, FPSCfg.Cap) end
+    end
+
+    function FPS.SetUnlock(on)
+        unlockOn = on
+        if not canCap then return end
+        if on then applyCap() else pcall(setfpscap, origCap) end
+    end
+
+    function FPS.RefreshCap()
+        if unlockOn then applyCap() end
+    end
+
+    task.spawn(function()
+        while not State.IsDestroyed do
+            task.wait(3)
+            if unlockOn then applyCap() end
+        end
+    end)
+
+    function FPS.Status()
+        local s
+        if not canCap then
+            s = "Unlock: this executor has no setfpscap"
+        elseif unlockOn then
+            s = "Cap set to " .. FPSCfg.Cap
+        else
+            s = "Cap: default"
+        end
+        return s .. " | Live " .. live .. " FPS"
+    end
+
+    -- ===== SMOOTH FPS =====
+    -- Every original value is stored on the object itself (attribute) and the object is
+    -- tagged. Any later run of the script can find the tag and restore the real original.
+    local QUALITY = {Enum.QualityLevel.Level05, Enum.QualityLevel.Level03, Enum.QualityLevel.Level01}
+    local active, scanning, restoring = false, false, false
+    local gen = 0
+    local conn
+    local lastRestored = 0
+
+    local function rank()
+        local l = FPSCfg.Level
+        if l == "Light" then return 1 end
+        if l == "Medium" then return 2 end
+        return 3
+    end
+
+    local function remember(o, prop)
+        local name = PREFIX .. prop
+        if o:GetAttribute(name) == nil then
+            local v = o[prop]
+            if prop == "Material" then v = v.Value end
+            o:SetAttribute(name, v)
+        end
+        CollectionService:AddTag(o, TAG)
+    end
+
+    local function restoreInst(o)
+        local n = 0
+        for _, prop in ipairs(PROPS) do
+            local name = PREFIX .. prop
+            local v = o:GetAttribute(name)
+            if v ~= nil then
+                local ok = pcall(function()
+                    if prop == "Material" then
+                        o.Material = Enum.Material:FromValue(v) or Enum.Material.Plastic
+                    else
+                        o[prop] = v
+                    end
+                end)
+                o:SetAttribute(name, nil)
+                if ok then n = n + 1 end
+            end
+        end
+        CollectionService:RemoveTag(o, TAG)
+        return n
+    end
+
+    local function skip(o)
+        if o:IsDescendantOf(particlesFolder) then return true end
+        local p = o.Parent
+        if p and p.Name == "manex_star_att" then return true end
+        return o:FindFirstAncestor("manex_hat") ~= nil
+    end
+
+    local function process(o, r)
+        if o:IsA("Terrain") or skip(o) then return end
+        if o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam")
+            or o:IsA("Fire") or o:IsA("Smoke") or o:IsA("Sparkles") then
+            if r >= 2 then
+                remember(o, "Enabled")
+                o.Enabled = false
+            end
+        elseif o:IsA("BasePart") then
+            if r >= 2 then
+                remember(o, "CastShadow")
+                o.CastShadow = false
+            end
+            if r >= 3 then
+                remember(o, "Material")
+                o.Material = Enum.Material.SmoothPlastic
+                remember(o, "Reflectance")
+                o.Reflectance = 0
+            end
+        elseif (o:IsA("Decal") or o:IsA("Texture")) and r >= 3 then
+            remember(o, "Transparency")
+            o.Transparency = 1
+        end
+    end
+
+    local TERRAIN_PROPS = {"WaterWaveSize", "WaterWaveSpeed", "WaterReflectance"}
+
+    local function applyLighting()
+        local r = rank()
+        if Lighting:GetAttribute(PREFIX .. "GlobalShadows") == nil then
+            Lighting:SetAttribute(PREFIX .. "GlobalShadows", Lighting.GlobalShadows)
+        end
+        if Lighting:GetAttribute(PREFIX .. "Quality") == nil then
+            local ok, q = pcall(function() return settings().Rendering.QualityLevel end)
+            if ok and q then Lighting:SetAttribute(PREFIX .. "Quality", q.Value) end
+        end
+        pcall(function() Lighting.GlobalShadows = false end)
+        pcall(function() settings().Rendering.QualityLevel = QUALITY[r] end)
+        for _, e in ipairs(Lighting:GetChildren()) do
+            if e.Name ~= "manex_blur" and (e:IsA("BloomEffect") or e:IsA("BlurEffect")
+                or e:IsA("DepthOfFieldEffect") or e:IsA("SunRaysEffect")) then
+                pcall(function()
+                    remember(e, "Enabled")
+                    e.Enabled = false
+                end)
+            end
+        end
+        if r >= 2 then
+            local t = Workspace:FindFirstChildOfClass("Terrain")
+            if t then
+                for _, p in ipairs(TERRAIN_PROPS) do
+                    pcall(function()
+                        if t:GetAttribute(PREFIX .. p) == nil then
+                            t:SetAttribute(PREFIX .. p, t[p])
+                        end
+                        t[p] = 0
+                    end)
+                end
+            end
+        end
+    end
+
+    local function restoreLighting(force)
+        local hadQuality = Lighting:GetAttribute(PREFIX .. "Quality") ~= nil
+
+        local gs = Lighting:GetAttribute(PREFIX .. "GlobalShadows")
+        if gs ~= nil then
+            pcall(function() Lighting.GlobalShadows = gs end)
+            Lighting:SetAttribute(PREFIX .. "GlobalShadows", nil)
+        end
+
+        local q = Lighting:GetAttribute(PREFIX .. "Quality")
+        if q ~= nil then
+            local item = Enum.QualityLevel:FromValue(q)
+            if item then
+                pcall(function() settings().Rendering.QualityLevel = item end)
+            end
+            Lighting:SetAttribute(PREFIX .. "Quality", nil)
+        elseif force and not hadQuality then
+            pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic end)
+        end
+
+        local t = Workspace:FindFirstChildOfClass("Terrain")
+        if t then
+            for _, p in ipairs(TERRAIN_PROPS) do
+                local v = t:GetAttribute(PREFIX .. p)
+                if v ~= nil then
+                    pcall(function() t[p] = v end)
+                    t:SetAttribute(PREFIX .. p, nil)
+                end
+            end
+        end
+    end
+
+    local function restoreAll(force)
+        restoring = true
+        local count = 0
+        local list = CollectionService:GetTagged(TAG)
+        for i, o in ipairs(list) do
+            count = count + restoreInst(o)
+            if i % 400 == 0 then task.wait() end
+        end
+        restoreLighting(force)
+        lastRestored = count
+        restoring = false
     end
 
     local function scan(myGen)
@@ -2662,30 +2886,36 @@ safe("FPS", function()
         end
     end
 
-    function FPS.SetSmooth(on)
+    local function stopTracking()
         gen = gen + 1
+        active = false
+        scanning = false
+        if conn then
+            conn:Disconnect()
+            conn = nil
+        end
+    end
+
+    function FPS.SetSmooth(on)
         if on then
-            active = true
-            applyLighting()
-            if conn then conn:Disconnect() end
-            conn = Workspace.DescendantAdded:Connect(function(d)
-                if active and rank() >= 2 then pcall(process, d, rank()) end
-            end)
+            gen = gen + 1
             local g = gen
-            scanning = true
+            active = true
             task.spawn(function()
+                while restoring and g == gen do task.wait(0.05) end
+                if g ~= gen or not active then return end
+                applyLighting()
+                if conn then conn:Disconnect() end
+                conn = Workspace.DescendantAdded:Connect(function(d)
+                    if active and rank() >= 2 then pcall(process, d, rank()) end
+                end)
+                scanning = true
                 scan(g)
                 if g == gen then scanning = false end
             end)
         else
-            active = false
-            scanning = false
-            if conn then
-                conn:Disconnect()
-                conn = nil
-            end
-            restoreInst()
-            restoreLighting()
+            stopTracking()
+            task.spawn(restoreAll, false)
         end
     end
 
@@ -2696,15 +2926,36 @@ safe("FPS", function()
         end
     end
 
+    function FPS.ForceRestore()
+        stopTracking()
+        task.spawn(function()
+            while restoring do task.wait(0.05) end
+            restoreAll(true)
+        end)
+    end
+
     function FPS.SmoothStatus()
-        if not active then return "Smooth FPS off" end
+        if restoring then return "Restoring textures and effects..." end
+        if not active then
+            if lastRestored > 0 then
+                return "Smooth FPS off | restored " .. lastRestored .. " items"
+            end
+            return "Smooth FPS off"
+        end
         return (scanning and "Optimizing..." or "Applied") .. " (" .. FPSCfg.Level .. ") | Live " .. live .. " FPS"
     end
 
     function FPS.Cleanup()
-        FPS.SetSmooth(false)
+        stopTracking()
+        task.spawn(restoreAll, false)
         if canCap and unlockOn then pcall(setfpscap, origCap) end
     end
+
+    -- recover anything left over from an earlier run of this script
+    task.spawn(function()
+        task.wait(1.5)
+        if not State.IsDestroyed and not active then restoreAll(false) end
+    end)
 end)
 
 -- ═══════════════ UI BUILDER (collapsible cards, search, status dots) ═══════════════
@@ -3475,13 +3726,14 @@ local success, err = pcall(function()
         end)
         addStatus(b, function() return FPS.Status() end)
 
-        b = addFeature(visualPage, "Smooth FPS (less lag)", false, function(s) FPS.SetSmooth(s) end, false)
-        addCycle(b, "Level", {"Light", "Medium", "Max"}, FPSCfg.Level, function(v)
-            FPSCfg.Level = v
-            FPS.RefreshSmooth()
-        end)
-        addStatus(b, function() return FPS.SmoothStatus() end)
-    end
+            b = addFeature(visualPage, "Smooth FPS (less lag)", false, function(s) ...
+            addCycle(b, "Level", {"Light", "Medium", "Max"}, FPSCfg.Level, function(v)
+                FPSCfg.Level = v
+                FPS.RefreshSmooth()
+            end)
+            addButton(b, "Force Restore Everything", function() FPS.ForceRestore() end)
+            addStatus(b, function() return FPS.SmoothStatus() end)
+        end
 
     -- ===== MOVEMENT TAB =====
     do
